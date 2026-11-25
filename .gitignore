@@ -35,6 +35,9 @@ node_modules/
 coverage/
 .nyc_output/
 
-# AI agent instructions and Claude Code local config (kept on this machine only)
+# AI agent instructions and Claude Code local config (kept on this machine only),
+# except the shared settings and the verify stop hook
 AGENTS.md
-.claude/
+.claude/*
+!.claude/settings.json
+!.claude/hooks/
