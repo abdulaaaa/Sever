@@ -51,6 +51,7 @@ A new install starts with night-time blocks (21:00 to 12:00) on X, LinkedIn, Ins
 
 Time on the daily-limit sites (X, Reddit, Instagram, Facebook, LinkedIn, TikTok, Threads, Snapchat, Pinterest and Tumblr by default) counts against one daily allowance. You can change both the sites and the minutes in Settings.
 
+- Opening a limit site first covers it with an **Open** button. Click it and stay on the tab for 30 seconds before the page appears. Switching tabs closes the site again, so coming back means another wait, and leaving the tab during the wait starts it over. Time only counts once the page is open. Change the wait (0 turns it off) in Settings; it follows the settings lock.
 - Time counts only while the tab is the active tab in the focused window.
 - Pages on a limit site show a countdown, and the toolbar badge shows the website minutes left.
 - When the limit is used up, every limit site is blocked until midnight.
@@ -154,6 +155,7 @@ CREATE TABLE IF NOT EXISTS settings (
 ALTER TABLE settings ADD COLUMN IF NOT EXISTS settings_unlock_schedule JSONB;
 ALTER TABLE settings ADD COLUMN IF NOT EXISTS person_terms JSONB NOT NULL DEFAULT '{}';
 ALTER TABLE settings ADD COLUMN IF NOT EXISTS focus_config JSONB NOT NULL DEFAULT '{}';
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS open_delay_seconds INTEGER;
 
 -- Blocking rules
 CREATE TABLE IF NOT EXISTS blocks (

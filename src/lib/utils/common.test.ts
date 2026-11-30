@@ -599,6 +599,20 @@ describe('trackingFor', () => {
     expect(trackingFor('https://old.reddit.com/r/all', state({ out: true }), 5)).toBeNull();
   });
 
+  it('counts nothing on a budget site until its open gate has been passed', () => {
+    expect(trackingFor('https://x.com/home', state(), 5, true)).toBeNull();
+    expect(trackingFor('https://x.com/home', state(), 5, false)).toEqual({
+      since: 5,
+      site: 'x.com'
+    });
+    // The gate is only for budget sites
+    expect(trackingFor('https://web.whatsapp.com/', state(), 5, true)).toEqual({
+      since: 5,
+      site: 'whatsapp.com',
+      extra: true
+    });
+  });
+
   it('records YouTube and WhatsApp apart from the limit, even when it is used up', () => {
     expect(trackingFor(YT, state(), 5)).toEqual({ since: 5, site: 'youtube.com', extra: true });
     expect(trackingFor('https://web.whatsapp.com/', state({ out: true }), 5)).toEqual({

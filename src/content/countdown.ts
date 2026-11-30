@@ -179,6 +179,7 @@
   // Re-check on visibility/focus change
   document.addEventListener('visibilitychange', checkShouldShow);
   window.addEventListener('focus', checkShouldShow);
+  window.addEventListener('sever-gate-open', checkShouldShow); // the wait to open the site is over
 
   // Re-check on URL change (for SPAs)
   let lastUrl = location.href;

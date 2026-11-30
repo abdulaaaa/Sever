@@ -21,8 +21,10 @@ import {
   isSiteTarget,
   schedActive,
   dayKey,
-  addOpenPhone
+  addOpenPhone,
+  budgetSiteFor
 } from '../lib/utils/common';
+import { openDelay, gateOpen, gateStart, gatePass, gateReset, type Gates } from '../lib/utils/gate';
 import {
   fetchBlocks,
   fetchSettings,
@@ -184,7 +186,8 @@ async function sync(): Promise<void> {
           budget_sites: s.budget_sites,
           settings_unlock_schedule: s.settings_unlock_schedule || null,
           person_terms: s.person_terms || {},
-          focus_config: s.focus_config || {}
+          focus_config: s.focus_config || {},
+          open_delay_seconds: s.open_delay_seconds ?? undefined
         },
         usage: { day, seconds: today.server, phone: today.phone }
       },
@@ -323,8 +326,8 @@ async function sweep(st: ExtensionState): Promise<void> {
 }
 
 // ---------- social media time ----------
-// The address in the focused tab right now, or null if time shouldn't count.
-async function activeUrl(st: ExtensionState): Promise<string | null> {
+// The focused tab right now, or null if time shouldn't count.
+async function activeTab(st: ExtensionState): Promise<{ id: number; url: string } | null> {
   const idle = await chrome.idle.queryState(60);
   if (idle === 'locked') return null;
   const win = await chrome.windows.getLastFocused().catch(() => null);
@@ -335,7 +338,7 @@ async function activeUrl(st: ExtensionState): Promise<string | null> {
   const playing = !!tab.audible && !tab.mutedInfo?.muted;
   if (idle !== 'active' && !countsWhileIdle(tab.url, playing, st)) return null;
   if (st.blocks.some((b) => b.kind === 'allow' && matches(tab.url!, b.target))) return null;
-  return tab.url;
+  return { id: tab.id ?? -1, url: tab.url };
 }
 
 async function track(): Promise<ExtensionState> {
@@ -364,10 +367,28 @@ async function track(): Promise<ExtensionState> {
   }
 
   const st = await loadState();
-  const url = await activeUrl(st);
-  await chrome.storage.session.set({ tracking: trackingFor(url, st, now) });
+  const tab = await activeTab(st);
+  const site = tab && gateSite(tab.url, st);
+  const gated = !!site && !gateOpen(await getGates(), tab.id, site);
+  await chrome.storage.session.set({ tracking: trackingFor(tab?.url ?? null, st, now, gated) });
   return st;
 }
+
+// ---------- the wait before a daily-limit site opens ----------
+// The budget site this page needs the wait for, or null: no wait when it's off, when the page
+// is blocked anyway (limit used up, lock-in session), or on an always-allowed page.
+function gateSite(url: string, st: ExtensionState): string | null {
+  if (!openDelay(st.settings) || st.out || decide(url, st)) return null;
+  if (st.blocks.some((b) => b.kind === 'allow' && matches(url, b.target))) return null;
+  return budgetSiteFor(url, st.settings);
+}
+
+async function getGates(): Promise<Gates> {
+  const { gates } = (await chrome.storage.session.get('gates')) as { gates?: Gates };
+  return gates || {};
+}
+
+const setGates = (gates: Gates): Promise<void> => chrome.storage.session.set({ gates });
 
 // Is time being counted against the daily limit right now?
 const countingNow = (t?: TrackingState | null): boolean => !!t && !t.focusVideo && !t.extra;
@@ -751,8 +772,25 @@ const retrack = (): void => {
   });
 };
 
-chrome.tabs.onActivated.addListener(retrack);
-chrome.tabs.onUpdated.addListener((_id, info) => {
+// Switching tabs closes every gate: coming back to a daily-limit site means waiting again.
+chrome.tabs.onActivated.addListener(() => {
+  serial(() => setGates({}));
+  retrack();
+});
+chrome.tabs.onRemoved.addListener((tabId) => {
+  serial(async () => setGates(gateReset(await getGates(), tabId)));
+});
+chrome.tabs.onUpdated.addListener((tabId, info) => {
+  // Leaving the site in the same tab closes its gate too.
+  if (info.url) {
+    const url = info.url;
+    serial(async () => {
+      const gates = await getGates();
+      const g = gates[tabId];
+      if (g && budgetSiteFor(url, (await loadState()).settings) !== g.site)
+        await setGates(gateReset(gates, tabId));
+    });
+  }
   // Sound starting or stopping decides whether a video counts while you're idle.
   if (info.url || info.status === 'complete' || info.audible !== undefined || info.mutedInfo)
     retrack();
@@ -909,6 +947,53 @@ chrome.runtime.onMessage.addListener(
       return undefined;
     }
 
+    // From the open-wait overlay. The worker keeps the clock, so the page can't skip the wait.
+    if (
+      msg?.type === 'gateStatus' ||
+      msg?.type === 'gateStart' ||
+      msg?.type === 'gatePass' ||
+      msg?.type === 'gateReset'
+    ) {
+      const type = msg.type;
+      serial(async () => {
+        const st = await loadState();
+        const tab = sender.tab?.id;
+        const url = sender.tab?.url;
+        const site = tab !== undefined && url ? gateSite(url, st) : null;
+        if (tab === undefined || !site) {
+          reply({ gated: false });
+          return;
+        }
+        const delay = openDelay(st.settings);
+        let gates = await getGates();
+        if (type === 'gateStart') {
+          gates = gateStart(gates, tab, site, Date.now());
+          await setGates(gates);
+          reply({ gated: true, delay, waitMs: delay * 1000 });
+          return;
+        }
+        if (type === 'gateReset') {
+          gates = gateReset(gates, tab);
+          await setGates(gates);
+        }
+        if (type === 'gatePass') {
+          const passed = gatePass(gates, tab, site, Date.now(), delay);
+          if (passed) {
+            gates = passed;
+            await setGates(gates);
+            await track(); // start counting from now
+          }
+        }
+        const g = gates[tab];
+        const waitMs =
+          g && g.site === site && !g.open
+            ? Math.max(0, g.startedAt + delay * 1000 - Date.now())
+            : null;
+        reply({ gated: !gateOpen(gates, tab, site), delay, waitMs });
+      });
+      return true;
+    }
+
     if (msg?.type === 'shouldShowCountdown') {
       serial(async () => {
         const st = await loadState();
@@ -938,8 +1023,13 @@ chrome.runtime.onMessage.addListener(
           return;
         }
 
-        // Only show on budget sites
-        reply({ show: isBudgetSite(url, st.settings) });
+        // Only show on budget sites, once the wait to open them is over
+        const site = gateSite(url, st);
+        const gated =
+          !!site &&
+          sender.tab?.id !== undefined &&
+          !gateOpen(await getGates(), sender.tab.id, site);
+        reply({ show: isBudgetSite(url, st.settings) && !gated });
       });
       return true;
     }
