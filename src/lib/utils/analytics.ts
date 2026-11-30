@@ -1,5 +1,5 @@
 // Turning usage rows into days, weekly averages and weekly totals for the analytics page.
-import { dayKey } from './common';
+import { dayKey } from './schedule';
 import type { SiteUsageRow, UsageDayRow, PendingUsage, PendingSiteUsage } from '../types';
 
 export const OTHER = 'Other sites';

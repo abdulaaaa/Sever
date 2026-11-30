@@ -2,27 +2,24 @@ import { DEFAULT_BLOCKS, DEFAULT_SETTINGS } from '../lib/utils/defaults';
 import {
   loadState,
   decide,
-  matches,
   trackingFor,
   creditUsage,
   countsWhileIdle,
-  watchTerms,
-  isWatchScope,
+  addOpenPhone,
+  budgetSiteFor
+} from '../lib/utils/state';
+import { matches, domainsFor, pageRegex, isSiteTarget } from '../lib/utils/match';
+import { schedActive, dayKey } from '../lib/utils/schedule';
+import { watchTerms, isWatchScope } from '../lib/utils/people';
+import {
   isYouTube,
   videoId,
   focusLeft,
   focusSites,
   FOCUS_YT_BLOCKED,
   FOCUS_KEYS,
-  emptyFocusDay,
-  domainsFor,
-  pageRegex,
-  isSiteTarget,
-  schedActive,
-  dayKey,
-  addOpenPhone,
-  budgetSiteFor
-} from '../lib/utils/common';
+  emptyFocusDay
+} from '../lib/utils/focus';
 import { openDelay, gateOpen, gateStart, gatePass, gateReset, type Gates } from '../lib/utils/gate';
 import {
   fetchBlocks,
