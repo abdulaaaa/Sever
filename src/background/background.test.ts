@@ -1,30 +1,35 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { DEFAULT_BLOCKS } from '../lib/utils/defaults';
 
-// Runs the real background worker and the real Supabase SDK against a fake server, so the
+// Runs the real background worker and the real PostgREST client against a fake server, so the
 // tests can see what a sync actually writes. Row-level security is modelled the way Postgres
 // does it: a request without a user's token reads no rows and raises no error.
 
 const ANON = 'test-key'; // VITE_SUPABASE_KEY in vitest.config.ts
 const USER_ID = '00000000-0000-4000-8000-000000000001';
 const HOUR = 3600;
+let USER_TOKEN = ''; // the access token in the fake browser's saved session
 
 interface Row {
   id?: string;
   [key: string]: unknown;
 }
 
-function jwt(expiresAt: number): string {
+function jwt(expiresAt: number, n = 0): string {
   const part = (o: object): string =>
     btoa(JSON.stringify(o)).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
-  return `${part({ alg: 'HS256', typ: 'JWT' })}.${part({ sub: USER_ID, exp: expiresAt })}.sig`;
+  return `${part({ alg: 'HS256', typ: 'JWT' })}.${part({ sub: USER_ID, exp: expiresAt, n })}.sig`;
 }
 
 function fakeServer() {
   const server = {
     blocks: [] as Row[],
     settings: [] as Row[],
-    authDown: 0, // how many upcoming calls to the auth server fail
+    refreshStatus: 0, // when set, every refresh-token call is answered with this status
+    refreshes: 0,
+    refreshTokens: [] as string[],
+    currentRefresh: 'refresh-1', // refresh tokens rotate: only the newest one is accepted
+    badTokenReads: 0, // REST calls that did not carry the user's token
     blockPosts: 0,
     anonReads: 0,
     beforeWrite: null as null | (() => void),
@@ -53,13 +58,24 @@ function fakeServer() {
     const token = (req.headers.get('authorization') || '').replace('Bearer ', '');
     const asUser = token !== '' && token !== ANON;
 
-    if (pathname === '/auth/v1/user') {
-      if (server.authDown > 0) {
-        server.authDown--;
-        return reply(503, { message: 'unavailable' });
-      }
-      return reply(200, { id: USER_ID, email: 'test@example.com', aud: 'authenticated' });
+    if (pathname === '/auth/v1/token') {
+      server.refreshes++;
+      const { refresh_token } = (await req.json()) as { refresh_token: string };
+      server.refreshTokens.push(refresh_token);
+      if (server.refreshStatus) return reply(server.refreshStatus, { msg: 'refresh failed' });
+      if (refresh_token !== server.currentRefresh)
+        return reply(400, { error: 'invalid_grant', msg: 'refresh token already used' });
+      server.currentRefresh = `refresh-${server.refreshes + 1}`;
+      USER_TOKEN = jwt(Math.floor(Date.now() / 1000) + HOUR, server.refreshes);
+      return reply(200, {
+        access_token: USER_TOKEN,
+        refresh_token: server.currentRefresh,
+        expires_in: HOUR,
+        user: { id: USER_ID, email: 'test@example.com' }
+      });
     }
+
+    if (token !== USER_TOKEN) server.badTokenReads++;
 
     const table = pathname.replace('/rest/v1/', '');
 
@@ -122,6 +138,14 @@ function fakeChrome() {
     };
   };
 
+  const saved = {
+    access_token: jwt(Math.floor(Date.now() / 1000) + HOUR),
+    refresh_token: 'refresh-1',
+    expires_at: Math.floor(Date.now() / 1000) + HOUR,
+    user: { id: USER_ID, email: 'test@example.com' }
+  };
+  USER_TOKEN = saved.access_token;
+
   const installed: Array<() => void> = [];
   const startup: Array<() => void> = [];
   const messages: Array<(msg: unknown, sender: unknown, reply: (r: unknown) => void) => unknown> =
@@ -130,14 +154,7 @@ function fakeChrome() {
 
   const chrome = {
     storage: {
-      local: store({
-        session: {
-          access_token: jwt(Math.floor(Date.now() / 1000) + HOUR),
-          refresh_token: 'refresh-1',
-          expires_at: Math.floor(Date.now() / 1000) + HOUR,
-          user: { id: USER_ID, email: 'test@example.com' }
-        }
-      }),
+      local: store({ session: saved }),
       session: store({})
     },
     runtime: {
@@ -210,6 +227,12 @@ async function startBrowser(c: ReturnType<typeof fakeChrome>): Promise<void> {
   await settled(c);
 }
 
+// Makes the saved access token one that is about to run out, so the next request refreshes it.
+function expireSession(c: ReturnType<typeof fakeChrome>): void {
+  const s = c.chrome.storage.local.data.session as { expires_at: number };
+  s.expires_at = Math.floor(Date.now() / 1000) + 10;
+}
+
 describe('seeding the starting blocks', () => {
   let c: ReturnType<typeof fakeChrome>;
   let f: ReturnType<typeof fakeServer>;
@@ -219,7 +242,6 @@ describe('seeding the starting blocks', () => {
     f = fakeServer();
     vi.stubGlobal('chrome', c.chrome);
     vi.stubGlobal('fetch', vi.fn(f.handler));
-    vi.stubGlobal('WebSocket', class {}); // the SDK wants one to exist; nothing here connects
     vi.spyOn(console, 'warn').mockImplementation(() => {});
   });
 
@@ -245,17 +267,19 @@ describe('seeding the starting blocks', () => {
     expect(f.server.blockPosts).toBe(0);
     expect(f.server.blocks).toHaveLength(DEFAULT_BLOCKS.length);
     expect(f.server.anonReads).toBe(0);
+    expect(f.server.badTokenReads).toBe(0);
   });
 
   it('adds nothing when the auth server fails during the reads of a new worker', async () => {
     f.server.seed();
-    f.server.authDown = 5; // the five reads in sync(); it is back in time for an insert
+    expireSession(c); // every read in sync() has to refresh first, and the refresh fails
+    f.server.refreshStatus = 503;
     await reloadExtension(c);
 
     expect(f.server.blockPosts).toBe(0);
     expect(f.server.blocks).toHaveLength(DEFAULT_BLOCKS.length);
     expect(f.server.anonReads).toBe(0);
-    expect(c.chrome.storage.local.data.lastError).toContain('Could not use the session');
+    expect(c.chrome.storage.local.data.lastError).toContain('Could not refresh the session');
   });
 
   it('leaves the cached blocks alone when that happens, and recovers on the next sync', async () => {
@@ -263,13 +287,61 @@ describe('seeding the starting blocks', () => {
     await reloadExtension(c);
     const before = c.chrome.storage.local.data.cache;
 
-    f.server.authDown = 5;
+    expireSession(c);
+    f.server.refreshStatus = 503;
     await reloadExtension(c);
     expect(c.chrome.storage.local.data.cache).toEqual(before);
+    expect(c.chrome.storage.local.data.session).toBeTruthy();
 
+    f.server.refreshStatus = 0;
     await reloadExtension(c);
     expect(c.chrome.storage.local.data.lastError).toBeNull();
     expect(f.server.blocks).toHaveLength(DEFAULT_BLOCKS.length);
+  });
+
+  it('refreshes an expired session, saves it and uses the new token', async () => {
+    f.server.seed();
+    expireSession(c);
+    await reloadExtension(c);
+
+    const saved = c.chrome.storage.local.data.session as {
+      access_token: string;
+      refresh_token: string;
+      expires_at: number;
+    };
+    expect(f.server.refreshes).toBe(1); // the parallel reads in sync() share one refresh
+    expect(f.server.refreshTokens[0]).toBe('refresh-1');
+    expect(saved.access_token).toBe(USER_TOKEN);
+    expect(f.server.badTokenReads).toBe(0); // every read after the refresh used the new token
+    expect(saved.refresh_token).not.toBe('refresh-1');
+    expect(saved.expires_at).toBeGreaterThan(Math.floor(Date.now() / 1000) + HOUR - 60);
+    expect(c.chrome.storage.local.data.lastError).toBeNull();
+    expect(f.server.anonReads).toBe(0);
+    expect(f.server.blockPosts).toBe(0);
+  });
+
+  it('removes the session when the refresh is answered with 400', async () => {
+    f.server.seed();
+    expireSession(c);
+    f.server.refreshStatus = 400;
+    await reloadExtension(c);
+
+    expect(c.chrome.storage.local.data.session).toBeUndefined();
+    expect(f.server.blockPosts).toBe(0);
+    expect(f.server.anonReads).toBe(0);
+    expect(f.server.blocks).toHaveLength(DEFAULT_BLOCKS.length);
+  });
+
+  it('keeps the session and fails the sync when the refresh is answered with 503', async () => {
+    f.server.seed();
+    expireSession(c);
+    f.server.refreshStatus = 503;
+    await reloadExtension(c);
+
+    expect(c.chrome.storage.local.data.session).toBeTruthy();
+    expect(c.chrome.storage.local.data.lastError).toBeTruthy();
+    expect(f.server.blockPosts).toBe(0);
+    expect(f.server.anonReads).toBe(0);
   });
 
   it('adds nothing when another profile seeds between the reads and the writes', async () => {
@@ -335,7 +407,11 @@ describe('time left across a sync', () => {
     c.chrome.storage.local.data.pendingUsage = { [day]: 300 };
     const before = await timeLeft();
 
-    f.server.afterAddUsage = () => (f.server.authDown = 99); // every call after the upload 503s
+    // After the upload the session has run out and refreshing it fails with a 503.
+    f.server.afterAddUsage = () => {
+      expireSession(c);
+      f.server.refreshStatus = 503;
+    };
     await reloadExtension(c);
 
     expect(f.server.usage).toBe(300);
@@ -343,7 +419,7 @@ describe('time left across a sync', () => {
     expect(await timeLeft()).toBe(before);
 
     // Once the server is back, the next sync takes its total without counting the 300 twice.
-    f.server.authDown = 0;
+    f.server.refreshStatus = 0;
     await reloadExtension(c);
     expect(c.chrome.storage.local.data.lastError).toBeNull();
     expect(await timeLeft()).toBe(before);
