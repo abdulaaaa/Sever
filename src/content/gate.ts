@@ -67,10 +67,20 @@ function silence(): void {
   document.querySelectorAll('video, audio').forEach((m) => (m as HTMLMediaElement).pause());
 }
 
-// Put the cover back if the page's own scripts take it out.
+// Put the cover back if the page's own scripts take it out, or swap out the whole <html>.
+// Only direct children are watched: the cover is a child of the root, never deeper.
 const guard = new MutationObserver(() => {
-  if (host && !host.isConnected) document.documentElement.appendChild(host);
+  const root = document.documentElement;
+  if (!host || host.isConnected || !root) return;
+  root.appendChild(host);
+  watchRoot();
 });
+
+function watchRoot(): void {
+  guard.disconnect();
+  guard.observe(document, { childList: true });
+  if (document.documentElement) guard.observe(document.documentElement, { childList: true });
+}
 
 function cover(): void {
   if (host) return;
@@ -84,7 +94,7 @@ function cover(): void {
   wrap.appendChild(box);
   root.append(style, wrap);
   document.documentElement.appendChild(host);
-  guard.observe(document, { childList: true, subtree: true });
+  watchRoot();
   window.addEventListener('keydown', stopKeys, true);
   window.addEventListener('keypress', stopKeys, true);
   hush = setInterval(silence, 500);
@@ -167,9 +177,9 @@ function show(r: GateReply | null): void {
 // Cover a page that looks like a daily-limit site straight away, from the cached settings,
 // so it isn't usable while the worker wakes up to answer. The worker has the final say.
 chrome.storage.local.get('cache', (s: { cache?: { settings?: { budget_sites?: string[] } } }) => {
-  const host = location.hostname.toLowerCase();
+  const name = location.hostname.toLowerCase();
   const sites = s.cache?.settings?.budget_sites ?? DEFAULT_SETTINGS.budget_sites;
-  const likely = sites.some((d) => host === d || host.endsWith('.' + d));
+  const likely = sites.some((d) => name === d || name.endsWith('.' + d));
   if (likely && !answered) cover();
 });
 

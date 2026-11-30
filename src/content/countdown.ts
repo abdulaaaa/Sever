@@ -137,7 +137,10 @@
     tickInterval = setInterval(tick, 1000);
 
     // Re-sync every 2 seconds to stay accurate with popup/badge
-    syncInterval = setInterval(syncWithBackground, 2000);
+    // (skipped while the tab is hidden; the visibility handler syncs when it comes back)
+    syncInterval = setInterval(() => {
+      if (!document.hidden) syncWithBackground();
+    }, 2000);
   }
 
   // Stop countdown
@@ -176,17 +179,22 @@
   // Initialize
   checkShouldShow();
 
-  // Re-check on visibility/focus change
-  document.addEventListener('visibilitychange', checkShouldShow);
-  window.addEventListener('focus', checkShouldShow);
+  // Re-check on visibility/focus change. A running countdown makes startCountdown() return
+  // early, so sync straight away to catch up once the tab is visible again.
+  function onWake(): void {
+    checkShouldShow();
+    if (tickInterval && !document.hidden) syncWithBackground();
+  }
+  document.addEventListener('visibilitychange', onWake);
+  window.addEventListener('focus', onWake);
   window.addEventListener('sever-gate-open', checkShouldShow); // the wait to open the site is over
 
-  // Re-check on URL change (for SPAs)
+  // Re-check on URL change (single-page sites change the address without a page load)
   let lastUrl = location.href;
-  new MutationObserver(() => {
+  setInterval(() => {
     if (location.href !== lastUrl) {
       lastUrl = location.href;
       checkShouldShow();
     }
-  }).observe(document.documentElement, { subtree: true, childList: true });
+  }, 500);
 })();
