@@ -2,28 +2,24 @@ import { DEFAULT_BLOCKS, DEFAULT_SETTINGS } from '../lib/utils/defaults';
 import {
   loadState,
   decide,
-  matches,
-  isBudgetSite,
   trackingFor,
   creditUsage,
   countsWhileIdle,
-  watchTerms,
-  isWatchScope,
+  addOpenPhone,
+  budgetSiteFor
+} from '../lib/utils/state';
+import { matches, domainsFor, pageRegex, isSiteTarget } from '../lib/utils/match';
+import { schedActive, dayKey } from '../lib/utils/schedule';
+import { watchTerms, isWatchScope } from '../lib/utils/people';
+import {
   isYouTube,
   videoId,
   focusLeft,
   focusSites,
   FOCUS_YT_BLOCKED,
   FOCUS_KEYS,
-  emptyFocusDay,
-  domainsFor,
-  pageRegex,
-  isSiteTarget,
-  schedActive,
-  dayKey,
-  addOpenPhone,
-  budgetSiteFor
-} from '../lib/utils/common';
+  emptyFocusDay
+} from '../lib/utils/focus';
 import { openDelay, gateOpen, gateStart, gatePass, gateReset, type Gates } from '../lib/utils/gate';
 import {
   fetchBlocks,
@@ -600,16 +596,20 @@ async function focusTick(): Promise<void> {
 const focusTickSafe = (): Promise<void> =>
   focusTick().catch((e) => console.warn('Sever: lock-in check failed:', e));
 
-// Format badge text - show MM:SS when under 10 min, otherwise just minutes
+const badgeColor = (seconds: number): string => {
+  const mins = Math.ceil(seconds / 60);
+  return mins === 0 ? '#b3261e' : mins <= 10 ? '#c26401' : '#5f6368';
+};
+
+// Under 10 minutes show M:SS, otherwise whole minutes.
 function formatBadge(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
   if (s < 600) {
-    // Under 10 minutes, show MM:SS
     const m = Math.floor(s / 60);
     const sec = s % 60;
     return `${m}:${String(sec).padStart(2, '0')}`;
   }
-  return String(Math.ceil(s / 60)); // Just minutes
+  return String(Math.ceil(s / 60));
 }
 
 // Real-time badge ticker
@@ -626,11 +626,8 @@ function startBadgeTicker(remaining: number): void {
     const elapsed = (Date.now() - badgeStartTime!) / 1000;
     const current = Math.max(0, badgeStartRemaining - elapsed);
     const text = formatBadge(current);
-    const mins = current / 60;
     await chrome.action.setBadgeText({ text });
-    await chrome.action.setBadgeBackgroundColor({
-      color: current === 0 ? '#b3261e' : mins <= 10 ? '#c26401' : '#5f6368'
-    });
+    await chrome.action.setBadgeBackgroundColor({ color: badgeColor(current) });
   }, 1000);
 }
 
@@ -658,16 +655,12 @@ async function updateBadge(st: ExtensionState, isTracking: boolean = false): Pro
   const left = Math.ceil(remaining / 60);
 
   if (isTracking && remaining > 0) {
-    // Start real-time ticker
     startBadgeTicker(remaining);
   } else {
-    // Stop ticker and show static badge
     stopBadgeTicker();
     const text = remaining < 600 ? formatBadge(remaining) : String(left);
     await chrome.action.setBadgeText({ text });
-    await chrome.action.setBadgeBackgroundColor({
-      color: left === 0 ? '#b3261e' : left <= 10 ? '#c26401' : '#5f6368'
-    });
+    await chrome.action.setBadgeBackgroundColor({ color: badgeColor(remaining) });
   }
 
   await chrome.action.setTitle({ title: `Sever: ${left} min of social media left today` });
@@ -824,13 +817,35 @@ interface Message {
   outcome?: 'done' | 'partly' | 'pulled';
 }
 
+const focusActs: Record<string, (msg: Message) => Promise<void>> = {
+  focusStart: (msg) => focusStart(String(msg.task || '').trim() || 'Focus', Number(msg.minutes)),
+  focusPause,
+  focusResume,
+  focusEnd: () => focusFinish(true),
+  focusSkipBreak: () => focusBreakEnd(false),
+  focusOutcome: async (msg) => {
+    const { focusUnrated } = (await chrome.storage.local.get('focusUnrated')) as {
+      focusUnrated?: FocusUnrated | null;
+    };
+    const outcome = msg.outcome;
+    if (!focusUnrated || !outcome || !['done', 'partly', 'pulled'].includes(outcome)) return;
+    await logFocus(
+      (d) => {
+        d[outcome] += 1;
+      },
+      focusUnrated.day,
+      { focusUnrated: null }
+    );
+  }
+};
+
 chrome.runtime.onMessage.addListener(
   (
     msg: Message,
     sender: chrome.runtime.MessageSender,
     reply: (response: unknown) => void
   ): boolean | undefined => {
-    if (msg?.type === 'sync') {
+    if (msg?.type === 'sync' || msg?.type === 'checkNow') {
       serial(() => refresh()).then(() => reply({ ok: true }));
       return true;
     }
@@ -842,7 +857,6 @@ chrome.runtime.onMessage.addListener(
           tracking?: TrackingState;
         };
 
-        // Calculate live usage including time since last track() call
         let liveUsed = st.used;
         if (tracking && countingNow(tracking)) {
           const elapsed = (Date.now() - tracking.since) / 1000;
@@ -858,65 +872,14 @@ chrome.runtime.onMessage.addListener(
           tracking: countingNow(tracking)
         });
       });
-      return true; // Keep channel open for async response
-    }
-
-    if (msg?.type === 'checkNow') {
-      // Force immediate refresh when timer hits zero
-      serial(() => refresh()).then(() => reply({ ok: true }));
-      return true;
-    }
-
-    if (msg?.type === 'isTrackingNow') {
-      // Check if we're currently tracking time (on a budget site)
-      serial(async () => {
-        const { tracking } = (await chrome.storage.session.get('tracking')) as {
-          tracking?: TrackingState;
-        };
-        reply({ tracking: countingNow(tracking) });
-      });
       return true;
     }
 
     // Lock-in mode. Changes are only accepted from the extension's own pages, never a content script.
-    const ownPage = !!sender.url?.startsWith(chrome.runtime.getURL(''));
-    if (msg?.type === 'focusStart' && ownPage) {
-      serial(() => focusStart(String(msg.task || '').trim() || 'Focus', Number(msg.minutes))).then(
-        () => reply({ ok: true })
-      );
-      return true;
-    }
-    if (
-      (msg?.type === 'focusPause' ||
-        msg?.type === 'focusResume' ||
-        msg?.type === 'focusEnd' ||
-        msg?.type === 'focusSkipBreak') &&
-      ownPage
-    ) {
-      const act = {
-        focusPause,
-        focusResume,
-        focusEnd: () => focusFinish(true),
-        focusSkipBreak: () => focusBreakEnd(false)
-      }[msg.type];
-      serial(act).then(() => reply({ ok: true }));
-      return true;
-    }
-    if (msg?.type === 'focusOutcome' && ownPage) {
-      serial(async () => {
-        const { focusUnrated } = (await chrome.storage.local.get('focusUnrated')) as {
-          focusUnrated?: FocusUnrated | null;
-        };
-        const outcome = msg.outcome;
-        if (!focusUnrated || !outcome || !['done', 'partly', 'pulled'].includes(outcome)) return;
-        await logFocus(
-          (d) => {
-            d[outcome] += 1;
-          },
-          focusUnrated.day,
-          { focusUnrated: null }
-        );
-      }).then(() => reply({ ok: true }));
+    const focusAct = msg?.type ? focusActs[msg.type] : undefined;
+    if (focusAct) {
+      if (!sender.url?.startsWith(chrome.runtime.getURL(''))) return undefined;
+      serial(() => focusAct(msg)).then(() => reply({ ok: true }));
       return true;
     }
     // From the lock-in content script: is this the tab playing the session's audio?
@@ -998,38 +961,30 @@ chrome.runtime.onMessage.addListener(
       serial(async () => {
         const st = await loadState();
 
-        // Don't show if out of time, or while a lock-in session has its own pill
         if (st.out || st.focus) {
           reply({ show: false });
           return;
         }
 
         const url = sender.tab?.url;
-        if (!url) {
+        if (
+          !url ||
+          decide(url, st) ||
+          st.blocks.some((b) => b.kind === 'allow' && matches(url, b.target))
+        ) {
           reply({ show: false });
           return;
         }
 
-        // Check if URL is blocked (would show blocked page instead)
-        const decision = decide(url, st);
-        if (decision) {
-          reply({ show: false });
-          return;
-        }
-
-        // Check if URL is on an allow-list (never show countdown on allowed pages)
-        if (st.blocks.some((b) => b.kind === 'allow' && matches(url, b.target))) {
-          reply({ show: false });
-          return;
-        }
-
-        // Only show on budget sites, once the wait to open them is over
-        const site = gateSite(url, st);
-        const gated =
+        // Only on budget sites, once the wait to open them is over.
+        const site = budgetSiteFor(url, st.settings);
+        const tabId = sender.tab?.id;
+        const waiting =
+          !!openDelay(st.settings) &&
+          tabId !== undefined &&
           !!site &&
-          sender.tab?.id !== undefined &&
-          !gateOpen(await getGates(), sender.tab.id, site);
-        reply({ show: isBudgetSite(url, st.settings) && !gated });
+          !gateOpen(await getGates(), tabId, site);
+        reply({ show: !!site && !waiting });
       });
       return true;
     }

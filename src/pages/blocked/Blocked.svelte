@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { loadState, scheduleLabel, timeLabel, focusLeft } from '../../lib/utils/common';
+  import { loadState } from '../../lib/utils/state';
+  import { scheduleLabel, timeLabel } from '../../lib/utils/schedule';
+  import { focusLeft } from '../../lib/utils/focus';
 
   const params = new URLSearchParams(location.search);
 

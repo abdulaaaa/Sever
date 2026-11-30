@@ -2,7 +2,7 @@
 // out the delay, and only then is the page shown and its time counted. Switching tabs closes it.
 import type { Settings } from '../types';
 
-export const DEFAULT_OPEN_DELAY = 30; // seconds
+const DEFAULT_OPEN_DELAY = 30; // seconds
 export const MAX_OPEN_DELAY = 300;
 const SLACK_MS = 250; // timers in the page can fire a little before the worker's clock agrees
 
@@ -13,7 +13,7 @@ export function openDelay(settings: Settings): number {
   return Math.min(MAX_OPEN_DELAY, Math.max(0, Math.round(v)));
 }
 
-export interface Gate {
+interface Gate {
   site: string;
   startedAt: number; // when Open was clicked (ms)
   open: boolean;
