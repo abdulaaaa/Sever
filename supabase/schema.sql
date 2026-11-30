@@ -10,6 +10,8 @@ ALTER TABLE settings ADD COLUMN IF NOT EXISTS settings_unlock_schedule JSONB;
 ALTER TABLE settings ADD COLUMN IF NOT EXISTS person_terms JSONB NOT NULL DEFAULT '{}';
 ALTER TABLE settings ADD COLUMN IF NOT EXISTS focus_config JSONB NOT NULL DEFAULT '{}';
 ALTER TABLE settings ADD COLUMN IF NOT EXISTS open_delay_seconds INTEGER;
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS yt_minimize_schedule JSONB
+  DEFAULT '{"start": "21:00", "end": "12:00", "days": [0, 1, 2, 3, 4, 5, 6]}';
 
 -- Blocking rules
 CREATE TABLE IF NOT EXISTS blocks (

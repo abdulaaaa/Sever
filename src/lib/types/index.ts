@@ -26,6 +26,7 @@ export interface Settings {
   person_terms?: Record<string, string[]>; // Extra names/usernames to watch for, by person
   focus_config?: Partial<FocusConfig>; // Lock-in mode settings
   open_delay_seconds?: number; // wait before a daily-limit site opens (unset = 30, 0 = no wait)
+  yt_minimize_schedule?: Schedule | null; // when YouTube is cut down as in lock-in mode (null = never)
 }
 
 // Supabase session
@@ -143,6 +144,7 @@ export interface DecisionResult {
   budget?: boolean;
   watch?: boolean; // a search or lookalike profile for a blocked person
   focus?: boolean; // blocked for the length of a lock-in session
+  yt?: boolean; // a YouTube feed or Shorts page while YouTube is minimized
 }
 
 // Tracking state stored in session storage

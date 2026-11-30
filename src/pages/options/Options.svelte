@@ -43,6 +43,13 @@
   let lockEnd = $state('10:00');
   let lockDays = $state<number[]>([0, 1, 2, 3, 4, 5, 6]);
 
+  // Minimize YouTube
+  let ytEnabled = $state(false);
+  let ytActive = $state(false);
+  let ytStart = $state('21:00');
+  let ytEnd = $state('12:00');
+  let ytDays = $state<number[]>([0, 1, 2, 3, 4, 5, 6]);
+
   // Lock-in mode
   let focusOn = $state(false); // a session is running: sites can be added but not removed
   let focusMinutes = $state(60);
@@ -264,6 +271,16 @@
     }
     focusSites = [...st.focusConfig.sites];
 
+    // Minimize YouTube
+    const ytSched = st.settings.yt_minimize_schedule;
+    ytEnabled = !!ytSched;
+    ytActive = !!ytSched && schedActive(ytSched);
+    if (ytSched) {
+      ytStart = ytSched.start;
+      ytEnd = ytSched.end;
+      ytDays = [...ytSched.days];
+    }
+
     // Settings lock
     const lockSched = st.settings.settings_unlock_schedule;
     lockEnabled = !!lockSched;
@@ -429,6 +446,39 @@
     } else {
       lockDays = [...lockDays, day];
     }
+  }
+
+  function toggleYtDay(day: number): void {
+    ytDays = ytDays.includes(day) ? ytDays.filter((d) => d !== day) : [...ytDays, day];
+  }
+
+  // Turning it on (with any hours) is always allowed. Once on, turning it off or changing the
+  // hours waits for the settings lock.
+  function handleYtToggle(): void {
+    if (ytEnabled) {
+      if (isLocked) {
+        toast('Unlock settings to turn this off.');
+        return;
+      }
+      run(() => saveSettings({ yt_minimize_schedule: null }), 'YouTube back to normal.');
+      return;
+    }
+    if (ytDays.length === 0) {
+      toast('Pick at least one day.');
+      return;
+    }
+    const schedule: Schedule = { start: ytStart, end: ytEnd, days: [...ytDays].sort() };
+    run(() => saveSettings({ yt_minimize_schedule: schedule }), 'YouTube will be minimized.');
+  }
+
+  function handleYtScheduleSave(e: Event): void {
+    e.preventDefault();
+    if (ytDays.length === 0) {
+      toast('Pick at least one day.');
+      return;
+    }
+    const schedule: Schedule = { start: ytStart, end: ytEnd, days: [...ytDays].sort() };
+    run(() => saveSettings({ yt_minimize_schedule: schedule }), 'Schedule saved.');
   }
 
   async function handleLockToggle(): Promise<void> {
@@ -660,6 +710,53 @@
           placeholder="Block a site during sessions, e.g. bbc.co.uk"
         />
         <button>Add site</button>
+      </form>
+    </div>
+  </fieldset>
+
+  <!-- Minimize YouTube Card - can be turned on when locked, not off -->
+  <fieldset>
+    <div class="card">
+      <h2>Minimize YouTube</h2>
+      <p class="muted">
+        During these hours YouTube is cut down the way it is in lock-in mode: no home feed, Shorts,
+        recommendations, comments or autoplay. Search and watching still work. A time like 9 pm to
+        12 pm runs overnight into the next day.
+      </p>
+      <div class="lock-toggle">
+        <input
+          type="checkbox"
+          id="yt-enabled"
+          checked={ytEnabled}
+          disabled={ytEnabled && isLocked}
+          onchange={handleYtToggle}
+        />
+        <label for="yt-enabled">{ytEnabled ? 'On' : 'Turn on'}</label>
+        {#if ytEnabled}
+          <span class="tag" class:on={ytActive}>{ytActive ? 'active now' : 'off now'}</span>
+        {/if}
+      </div>
+      <form class="lock-sched" onsubmit={handleYtScheduleSave}>
+        <fieldset class="lock-sched" disabled={ytEnabled && isLocked}>
+          <span
+            >From <input type="time" bind:value={ytStart} required /> to
+            <input type="time" bind:value={ytEnd} required /></span
+          >
+          <span class="days">
+            {#each DAYS as [day, label] (day)}
+              <label>
+                <input
+                  type="checkbox"
+                  value={day}
+                  checked={ytDays.includes(day)}
+                  onchange={() => toggleYtDay(day)}
+                />
+                {label}
+              </label>
+            {/each}
+          </span>
+          {#if ytEnabled}<button>Save schedule</button>{/if}
+        </fieldset>
       </form>
     </div>
   </fieldset>

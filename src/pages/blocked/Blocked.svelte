@@ -28,6 +28,15 @@
       return;
     }
 
+    if (params.has('yt')) {
+      const s = st.settings.yt_minimize_schedule;
+      label = 'YouTube minimized';
+      title = 'Feeds and Shorts are closed';
+      sub = 'Search for what you came for. Watching and search still work.';
+      if (s) note = `Back at ${timeLabel(s.end)}.`;
+      return;
+    }
+
     if (params.has('budget')) {
       const mins = st.settings.daily_limit_minutes;
       label = 'Daily limit';

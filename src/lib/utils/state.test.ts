@@ -318,6 +318,37 @@ describe('decide', () => {
     expect(decide('https://www.tiktok.com/', state(), AFTERNOON)).toBeNull();
   });
 
+  describe('while YouTube is minimized', () => {
+    const settings: Settings = {
+      ...DEFAULT_SETTINGS,
+      yt_minimize_schedule: { start: '21:00', end: '12:00', days: [0, 1, 2, 3, 4, 5, 6] }
+    };
+
+    it('closes feeds and Shorts at night but leaves watching and search open', () => {
+      const st = state({ settings });
+      expect(decide('https://www.youtube.com/feed/subscriptions', st, NIGHT)).toEqual({ yt: true });
+      expect(decide('https://www.youtube.com/shorts/abc', st, NIGHT)).toEqual({ yt: true });
+      expect(decide('https://m.youtube.com/@name/shorts', st, NIGHT)).toEqual({ yt: true });
+      expect(decide('https://www.youtube.com/watch?v=abc', st, NIGHT)).toBeNull();
+      expect(decide('https://www.youtube.com/results?search_query=lofi', st, NIGHT)).toBeNull();
+    });
+
+    it('leaves YouTube alone in the afternoon or with no schedule', () => {
+      expect(
+        decide('https://www.youtube.com/shorts/abc', state({ settings }), AFTERNOON)
+      ).toBeNull();
+      const off = state({ settings: { ...settings, yt_minimize_schedule: null } });
+      expect(decide('https://www.youtube.com/shorts/abc', off, NIGHT)).toBeNull();
+    });
+
+    it('still reports a lock-in session as the reason when one is running', () => {
+      const focus: FocusState = { task: 'w', totalMs: 1, phase: 'focus', endsAt: 1 };
+      expect(
+        decide('https://www.youtube.com/shorts/abc', state({ settings, focus }), NIGHT)
+      ).toEqual({ focus: true });
+    });
+  });
+
   describe('during a lock-in session', () => {
     const focus: FocusState = { task: 'write', totalMs: 3_600_000, phase: 'focus', endsAt: 10_000 };
     const settings: Settings = {

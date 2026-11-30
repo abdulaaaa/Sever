@@ -1,5 +1,6 @@
 // Lock-in mode on every page: the session pill, and YouTube cut down to
-// search and watching. Reads the session straight from storage.
+// search and watching, which also happens inside the "Minimize YouTube"
+// schedule. Reads the session and the ytMinimize flag straight from storage.
 import type { FocusState } from '../lib/types';
 
 let focus: FocusState | null = null;
@@ -8,6 +9,7 @@ let pill: HTMLDivElement | null = null;
 let ticker: ReturnType<typeof setInterval> | null = null;
 let isAudioTab = false;
 let audioPhase: string | null = null; // the phase the audio was last matched to
+let ytMin = false; // inside the Minimize YouTube schedule (set by the background worker)
 
 const onYouTube = /(^|\.)youtube\.com$/.test(location.hostname);
 const AUDIO_MARK = '#sever-audio'; // set by the background worker on the audio tab's address
@@ -88,16 +90,17 @@ function restoreAutoplay(): boolean {
 
 function youtube(): void {
   if (!onYouTube) return;
+  const trim = !!focus || ytMin;
   let style = document.getElementById('sever-focus-yt');
-  if (focus && !style) {
+  if (trim && !style) {
     style = document.createElement('style');
     style.id = 'sever-focus-yt';
     style.textContent = YT_CSS;
     document.documentElement.appendChild(style);
-  } else if (!focus && style) {
+  } else if (!trim && style) {
     style.remove();
   }
-  if (!focus) {
+  if (!trim) {
     restoreAutoplay();
     return;
   }
@@ -116,7 +119,7 @@ function youtube(): void {
   // The session's audio tab loops (but not an advert), and follows pause and resume.
   // Play and pause are only sent when the phase changes, so you can still pause it yourself.
   const video = document.querySelector('video');
-  if (isAudioTab && video) {
+  if (focus && isAudioTab && video) {
     video.loop = !document.querySelector('.ad-showing');
     if (focus.phase !== audioPhase) {
       audioPhase = focus.phase;
@@ -126,29 +129,36 @@ function youtube(): void {
   }
 }
 
-function apply(next: FocusState | null): void {
-  focus = next;
-  if (!focus) {
+// Draws the pill and trims YouTube for the current state. Ticks every second while
+// either is needed, since YouTube swaps its page around without reloading.
+function update(): void {
+  if (focus) {
+    drawPill();
+  } else {
     host?.remove();
     host = null;
     pill = null;
     audioPhase = null;
-    if (ticker) clearInterval(ticker);
-    ticker = null;
-    youtube();
-    return;
   }
-  drawPill();
   youtube();
-  ticker ??= setInterval(() => {
-    // The extension was reloaded or removed: this copy of the script is orphaned.
-    if (!chrome.runtime?.id) {
-      apply(null);
-      return;
-    }
-    drawPill();
-    youtube();
-  }, 1000);
+  if (focus || (onYouTube && ytMin)) {
+    ticker ??= setInterval(() => {
+      // The extension was reloaded or removed: this copy of the script is orphaned.
+      if (!chrome.runtime?.id) {
+        focus = null;
+        ytMin = false;
+      }
+      update();
+    }, 1000);
+  } else if (ticker) {
+    clearInterval(ticker);
+    ticker = null;
+  }
+}
+
+function apply(next: FocusState | null): void {
+  focus = next;
+  update();
 }
 
 // Find out whether this tab is the session's audio tab, then show whatever the session is now.
@@ -161,20 +171,31 @@ function start(): void {
   });
 }
 
-chrome.storage.local.get('focus', (s: { focus?: FocusState | null }) => {
-  if (s.focus) {
-    start();
-  } else if (onYouTube) {
-    // No session, but an earlier one may have left autoplay off. The player loads late, so retry briefly.
-    let tries = 0;
-    const retry = setInterval(() => {
-      if (restoreAutoplay() || ++tries >= 30) clearInterval(retry);
-    }, 1000);
+chrome.storage.local.get(
+  ['focus', 'ytMinimize'],
+  (s: { focus?: FocusState | null; ytMinimize?: boolean }) => {
+    ytMin = !!s.ytMinimize;
+    if (s.focus) {
+      start();
+    } else if (onYouTube && ytMin) {
+      update();
+    } else if (onYouTube) {
+      // No session, but an earlier one may have left autoplay off. The player loads late, so retry briefly.
+      let tries = 0;
+      const retry = setInterval(() => {
+        if (restoreAutoplay() || ++tries >= 30) clearInterval(retry);
+      }, 1000);
+    }
   }
-});
+);
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area !== 'local' || !changes.focus) return;
+  if (area !== 'local') return;
+  if (changes.ytMinimize && onYouTube) {
+    ytMin = !!changes.ytMinimize.newValue;
+    update();
+  }
+  if (!changes.focus) return;
   const next = (changes.focus.newValue as FocusState | null | undefined) || null;
   if (next && !focus) start();
   else apply(next);

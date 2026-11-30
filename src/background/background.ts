@@ -18,7 +18,8 @@ import {
   focusSites,
   FOCUS_YT_BLOCKED,
   FOCUS_KEYS,
-  emptyFocusDay
+  emptyFocusDay,
+  ytMinimized
 } from '../lib/utils/focus';
 import { openDelay, gateOpen, gateStart, gatePass, gateReset, type Gates } from '../lib/utils/gate';
 import {
@@ -183,7 +184,8 @@ async function sync(): Promise<void> {
           settings_unlock_schedule: s.settings_unlock_schedule || null,
           person_terms: s.person_terms || {},
           focus_config: s.focus_config || {},
-          open_delay_seconds: s.open_delay_seconds ?? undefined
+          open_delay_seconds: s.open_delay_seconds ?? undefined,
+          yt_minimize_schedule: s.yt_minimize_schedule ?? null
         },
         usage: { day, seconds: today.server, phone: today.phone }
       },
@@ -266,15 +268,6 @@ async function applyRules(st: ExtensionState): Promise<void> {
         condition: { requestDomains: domains, resourceTypes: ['main_frame' as ResourceType] }
       });
     }
-    rules.push({
-      id: id++,
-      priority: 15,
-      action: redirect('focus=1'),
-      condition: {
-        regexFilter: `^https?://([a-z0-9-]+\\.)*youtube\\.com/${FOCUS_YT_BLOCKED}([/?#]|$)`,
-        resourceTypes: ['main_frame' as ResourceType]
-      }
-    });
     // While the timer runs, the rest of YouTube stays open even with the daily limit used up.
     if (st.focus.phase === 'focus') {
       rules.push({
@@ -287,6 +280,19 @@ async function applyRules(st: ExtensionState): Promise<void> {
         }
       });
     }
+  }
+
+  // YouTube feeds and Shorts: closed during a session and inside the "Minimize YouTube" schedule.
+  if (ytMinimized(st, now)) {
+    rules.push({
+      id: id++,
+      priority: 15,
+      action: redirect(st.focus ? 'focus=1' : 'yt=1'),
+      condition: {
+        regexFilter: `^https?://([a-z0-9-]+\\.)*youtube\\.com/${FOCUS_YT_BLOCKED}([/?#]|$)`,
+        resourceTypes: ['main_frame' as ResourceType]
+      }
+    });
   }
 
   const key = JSON.stringify(rules);
@@ -304,7 +310,7 @@ async function applyRules(st: ExtensionState): Promise<void> {
 const blockedUrl = (d: DecisionResult): string =>
   chrome.runtime.getURL(
     'src/pages/blocked/index.html?' +
-      (d.focus ? 'focus=1' : d.budget ? 'budget=1' : `id=${d.id}`) +
+      (d.focus ? 'focus=1' : d.yt ? 'yt=1' : d.budget ? 'budget=1' : `id=${d.id}`) +
       (d.watch ? '&w=1' : '')
   );
 
@@ -689,11 +695,20 @@ interface RefreshOptions {
 }
 
 // Track, sync, refresh rules, sweep open tabs, update the badge.
+// Tells the content script on YouTube pages whether to trim the page outside a session.
+// Written only when it changes, so open tabs aren't woken every minute.
+async function markYtMinimize(st: ExtensionState): Promise<void> {
+  const on = ytMinimized({ settings: st.settings });
+  const { ytMinimize } = (await chrome.storage.local.get('ytMinimize')) as { ytMinimize?: boolean };
+  if (ytMinimize !== on) await chrome.storage.local.set({ ytMinimize: on });
+}
+
 async function refresh({ doSync = true, doSweep = true }: RefreshOptions = {}): Promise<void> {
   await track();
   if (doSync) await sync();
   const st = await loadState();
   await applyRules(st);
+  await markYtMinimize(st);
   if (doSweep) await sweep(st);
   const { tracking } = (await chrome.storage.session.get('tracking')) as {
     tracking?: TrackingState;
