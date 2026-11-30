@@ -487,6 +487,32 @@ describe('watchTerms', () => {
   });
 });
 
+describe('watchTerms cache', () => {
+  const settings: Settings = { ...DEFAULT_SETTINGS, person_terms: { 'Jane Doe': ['jdoe'] } };
+
+  it('returns the same array for the same state', () => {
+    const blocks = [JANE];
+    expect(watchTerms({ blocks, settings })).toBe(watchTerms({ blocks, settings }));
+  });
+
+  it('recomputes when the blocks array changes', () => {
+    const first = watchTerms({ blocks: [JANE], settings });
+    const second = watchTerms({ blocks: [JANE], settings });
+    expect(second).not.toBe(first);
+    expect(second).toEqual(first);
+  });
+
+  it('recomputes when person_terms changes', () => {
+    const blocks = [JANE];
+    const first = watchTerms({ blocks, settings });
+    const next: Settings = { ...settings, person_terms: { 'Jane Doe': ['other'] } };
+    const second = watchTerms({ blocks, settings: next });
+    expect(second).not.toBe(first);
+    expect(second.map((t) => t.term)).toContain('other');
+    expect(second.map((t) => t.term)).not.toContain('jdoe');
+  });
+});
+
 describe('isWatchScope', () => {
   const st = {
     blocks: [block({ id: 'g', target: 'github.com/janedoe', person: 'Jane Doe' })],
