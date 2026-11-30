@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { dayKey, FOCUS_KEYS, emptyFocusDay, focusLeft } from '../../lib/utils/common';
+  import { dayKey } from '../../lib/utils/schedule';
+  import { FOCUS_KEYS, emptyFocusDay, focusLeft } from '../../lib/utils/focus';
   import {
     EXTRA_SITES,
     EXTRA_PREFIX,

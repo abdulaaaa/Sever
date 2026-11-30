@@ -1,15 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { loadState } from '../../lib/utils/state';
+  import { cleanTarget, normHost } from '../../lib/utils/match';
   import {
-    loadState,
-    cleanTarget,
     scheduleLabel,
     schedActive,
-    normHost,
     isSettingsLocked,
-    nextUnlockTime,
-    videoId
-  } from '../../lib/utils/common';
+    nextUnlockTime
+  } from '../../lib/utils/schedule';
+  import { videoId } from '../../lib/utils/focus';
   import { updateSettings, insertBlock, deleteBlock, updateBlock } from '../../lib/services/supa';
   import { watchSquash } from '../../lib/utils/watch';
   import { openDelay, MAX_OPEN_DELAY } from '../../lib/utils/gate';

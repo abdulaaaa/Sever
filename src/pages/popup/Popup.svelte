@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
-  import { loadState, schedActive, timeLabel, focusLeft } from '../../lib/utils/common';
+  import { loadState } from '../../lib/utils/state';
+  import { schedActive, timeLabel } from '../../lib/utils/schedule';
+  import { focusLeft } from '../../lib/utils/focus';
   import type { FocusState, FocusUnrated } from '../../lib/types';
 
   let notice = $state('');
