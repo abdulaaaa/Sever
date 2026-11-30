@@ -349,3 +349,92 @@ describe('time left across a sync', () => {
     expect(await timeLeft()).toBe(before);
   });
 });
+
+describe('messages to the worker', () => {
+  let c: ReturnType<typeof fakeChrome>;
+  let f: ReturnType<typeof fakeServer>;
+
+  beforeEach(() => {
+    c = fakeChrome();
+    f = fakeServer();
+    vi.stubGlobal('chrome', c.chrome);
+    vi.stubGlobal('fetch', vi.fn(f.handler));
+    vi.stubGlobal('WebSocket', class {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const BUDGET = 'https://news.example.com/front';
+  const page = { url: 'chrome-extension://sever/src/pages/popup/index.html' };
+  const script = (url: string, id = 7) => ({ tab: { id, url }, url });
+
+  const send = (msg: object, sender: object): Promise<unknown> =>
+    new Promise((resolve) => {
+      const keep = c.messages[0](msg, sender, resolve);
+      if (!keep) resolve(undefined);
+    });
+
+  async function boot(): Promise<void> {
+    f.server.seed();
+    f.server.blocks.push({ kind: 'allow', target: 'news.example.com/ok', user_id: USER_ID });
+    Object.assign(f.server.settings[0], {
+      budget_sites: ['news.example.com'],
+      open_delay_seconds: 0
+    });
+    await reloadExtension(c);
+  }
+
+  it('answers checkNow and sync with ok after a refresh', async () => {
+    await boot();
+    for (const type of ['checkNow', 'sync']) {
+      const reads = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.length;
+      expect(await send({ type }, page)).toEqual({ ok: true });
+      expect((fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(
+        reads
+      );
+    }
+  });
+
+  it('shows the countdown only on an open budget site', async () => {
+    await boot();
+    const show = async (url: string) =>
+      ((await send({ type: 'shouldShowCountdown' }, script(url))) as { show: boolean }).show;
+
+    expect(await show(BUDGET)).toBe(true);
+    expect(await show('https://news.example.com/ok/page')).toBe(false); // allowed page
+    expect(await show('https://x.com/settings/content_you_see')).toBe(false); // blocked page
+    expect(await show('https://other.example.org/')).toBe(false); // not a budget site
+  });
+
+  it('ignores lock-in changes from a content script', async () => {
+    await boot();
+    const sender = script(BUDGET);
+    const before = structuredClone(c.chrome.storage.local.data);
+
+    for (const msg of [
+      { type: 'focusStart', task: 'x', minutes: 25 },
+      { type: 'focusPause' },
+      { type: 'focusResume' },
+      { type: 'focusEnd' },
+      { type: 'focusSkipBreak' },
+      { type: 'focusOutcome', outcome: 'done' }
+    ]) {
+      expect(await send(msg, sender)).toBeUndefined();
+    }
+    await settled(c);
+    expect(c.chrome.storage.local.data).toEqual(before);
+
+    // The same message from the extension's own page does start a session.
+    expect(await send({ type: 'focusStart', task: 'x', minutes: 25 }, page)).toEqual({ ok: true });
+    expect(c.chrome.storage.local.data.focus).toBeTruthy();
+  });
+
+  it('still tells a content script whether it is the audio tab', async () => {
+    await boot();
+    expect(await send({ type: 'focusTab' }, script(BUDGET))).toEqual({ audio: false });
+  });
+});
