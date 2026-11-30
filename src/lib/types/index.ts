@@ -6,7 +6,7 @@ export interface Schedule {
 }
 
 // Block kinds
-export type BlockKind = 'page' | 'site' | 'allow';
+type BlockKind = 'page' | 'site' | 'allow';
 
 // A block rule
 export interface Block {
@@ -151,19 +151,6 @@ export interface TrackingState {
   site?: string; // budget site or tracked-only site being counted
   extra?: boolean; // tracked-only site: recorded per site, not counted against the limit
   focusVideo?: boolean; // YouTube during a lock-in session: logged, not counted against the limit
-}
-
-// Replies to chrome.runtime.sendMessage
-export interface GetTimeLeftResponse {
-  remaining: number;
-  limit: number;
-  used: number;
-  out: boolean;
-  tracking: boolean;
-}
-
-export interface ShouldShowCountdownResponse {
-  show: boolean;
 }
 
 // Warning state for notifications

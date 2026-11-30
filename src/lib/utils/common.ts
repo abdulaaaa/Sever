@@ -18,7 +18,7 @@ import type {
   SiteUsageRow
 } from '../types';
 
-export const ALIASES: Record<string, string> = { 'twitter.com': 'x.com' };
+const ALIASES: Record<string, string> = { 'twitter.com': 'x.com' };
 const SUB = /^(www|m|mobile|old|new|web)\./;
 
 export function normHost(h: string): string {
@@ -331,6 +331,19 @@ function profileName(path: string): string {
 // the usernames in their blocked links, and any extra terms from settings.
 // A first name on its own is never a term.
 export function watchTerms(st: WatchState): WatchTerm[] {
+  const hit = watchCache.get(st.blocks);
+  if (hit && hit.personTerms === st.settings.person_terms) return hit.terms;
+  const terms = buildWatchTerms(st);
+  watchCache.set(st.blocks, { personTerms: st.settings.person_terms, terms });
+  return terms;
+}
+
+const watchCache = new WeakMap<
+  Block[],
+  { personTerms: Settings['person_terms']; terms: WatchTerm[] }
+>();
+
+function buildWatchTerms(st: WatchState): WatchTerm[] {
   const out: WatchTerm[] = [];
   const seen = new Set<string>();
   const add = (b: Block, raw: string, min: number): void => {

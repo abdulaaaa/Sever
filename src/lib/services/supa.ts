@@ -19,7 +19,7 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
 });
 
 // Session management (still use chrome.storage for persistence)
-export async function getSession(): Promise<Session | null> {
+async function getSession(): Promise<Session | null> {
   const { session } = (await chrome.storage.local.get('session')) as { session?: Session };
   return session || null;
 }

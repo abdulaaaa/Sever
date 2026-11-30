@@ -22,7 +22,7 @@ export interface UsageData {
   firstLimit: number; // index of the first day with limit time, or -1
 }
 
-export interface WeekAverage {
+interface WeekAverage {
   first: Date; // the week's Sunday
   n: number; // days since the first recorded day
   values: Record<string, number>; // average seconds per day, per series
