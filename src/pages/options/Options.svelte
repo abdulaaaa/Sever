@@ -12,6 +12,7 @@
   } from '../../lib/utils/common';
   import { updateSettings, insertBlock, deleteBlock, updateBlock } from '../../lib/services/supa';
   import { watchSquash } from '../../lib/utils/watch';
+  import { openDelay, MAX_OPEN_DELAY } from '../../lib/utils/gate';
   import type { ExtensionState, Block, Schedule, Settings } from '../../lib/types';
 
   let st: ExtensionState | null = $state(null);
@@ -21,6 +22,7 @@
 
   // Form inputs
   let limitValue = $state(80);
+  let delayValue = $state(30);
   let budgetInput = $state('');
   let personName = $state('');
   let personLink = $state('');
@@ -228,6 +230,7 @@
 
     // Daily limit
     limitValue = st.settings.daily_limit_minutes;
+    delayValue = openDelay(st.settings);
     budgetSites = [...st.settings.budget_sites];
 
     // People
@@ -287,6 +290,16 @@
       return;
     }
     run(() => saveSettings({ daily_limit_minutes: v }), 'Limit saved.');
+  }
+
+  function handleDelaySubmit(e: Event): void {
+    e.preventDefault();
+    const v = Math.round(Number(delayValue));
+    if (!(v >= 0 && v <= MAX_OPEN_DELAY)) {
+      toast(`Enter 0 to ${MAX_OPEN_DELAY} seconds.`);
+      return;
+    }
+    run(() => saveSettings({ open_delay_seconds: v }), v ? 'Wait saved.' : 'Wait turned off.');
   }
 
   function handleRemoveBudgetSite(site: string): void {
@@ -571,6 +584,15 @@
         <span>minutes a day</span>
         <button>Save</button>
       </form>
+      <form class="limit-row" onsubmit={handleDelaySubmit}>
+        <input type="number" bind:value={delayValue} min="0" max={MAX_OPEN_DELAY} step="1" />
+        <span>seconds to wait before one opens (0 = no wait)</span>
+        <button>Save</button>
+      </form>
+      <p class="muted small">
+        Click Open, then stay on the tab until the wait ends. Switching tabs starts it over, and
+        time only counts once the site is open.
+      </p>
       <div class="chips">
         <!-- eslint-disable-next-line svelte/require-each-key -- entries may repeat -->
         {#each budgetSites as site}

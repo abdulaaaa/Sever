@@ -25,6 +25,7 @@ export interface Settings {
   settings_unlock_schedule?: Schedule | null; // When settings CAN be changed (null = always unlocked)
   person_terms?: Record<string, string[]>; // Extra names/usernames to watch for, by person
   focus_config?: Partial<FocusConfig>; // Lock-in mode settings
+  open_delay_seconds?: number; // wait before a daily-limit site opens (unset = 30, 0 = no wait)
 }
 
 // Supabase session

@@ -438,13 +438,14 @@ export function countsWhileIdle(
 export function trackingFor(
   url: string | null,
   st: Pick<ExtensionState, 'settings' | 'out' | 'focus'>,
-  now: number
+  now: number,
+  gated: boolean = false // a budget site whose open wait hasn't been passed in this tab
 ): TrackingState | null {
   if (!url) return null;
   // YouTube while the timer runs is logged with the session, not counted against the daily limit.
   if (st.focus?.phase === 'focus' && isYouTube(url)) return { since: now, focusVideo: true };
   const site = budgetSiteFor(url, st.settings);
-  if (site) return st.out ? null : { since: now, site };
+  if (site) return st.out || gated ? null : { since: now, site };
   const extra = extraSiteFor(url);
   return extra ? { since: now, site: extra, extra: true } : null;
 }

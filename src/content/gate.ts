@@ -1,0 +1,199 @@
+// The wait before a daily-limit site opens: the page is covered until you click Open and sit
+// through the countdown. Leaving the tab starts it over. The worker keeps the clock and decides
+// when the gate is open; this only draws it.
+import { DEFAULT_SETTINGS } from '../lib/utils/defaults';
+
+interface GateReply {
+  gated: boolean;
+  delay?: number;
+  waitMs?: number | null; // time left on a wait already running
+}
+
+let host: HTMLDivElement | null = null;
+let box: HTMLDivElement | null = null;
+let ticker: ReturnType<typeof setInterval> | null = null;
+let hush: ReturnType<typeof setInterval> | null = null;
+let endsAt = 0;
+let delay = 30;
+
+const CSS = `
+  :host { all: initial; }
+  .wrap {
+    position: fixed; inset: 0; z-index: 2147483647;
+    display: flex; align-items: center; justify-content: center;
+    background: #faf9f6; color: #1f1f1d;
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) { .wrap { background: #1b1b1a; color: #ecebe6; } }
+  .card { text-align: center; max-width: 360px; padding: 24px; }
+  h1 { font-size: 22px; font-weight: 600; margin: 0 0 8px; }
+  p { margin: 0 0 20px; opacity: .7; }
+  .clock { font-size: 48px; font-weight: 600; font-variant-numeric: tabular-nums; margin: 4px 0 12px; }
+  button {
+    font: inherit; font-weight: 600; padding: 10px 28px; border-radius: 999px;
+    border: 0; background: #b4441f; color: #fff; cursor: pointer;
+  }
+  button:focus-visible { outline: 3px solid #e8a487; outline-offset: 2px; }
+`;
+
+const send = (type: string): Promise<GateReply | null> =>
+  chrome.runtime.sendMessage({ type }).then(
+    (r: GateReply | undefined) => r ?? null,
+    () => null // extension reloaded: leave the page alone
+  );
+
+const clock = (ms: number): string => {
+  const s = Math.ceil(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+
+const site = location.hostname.replace(/^www\./, '');
+
+function el(tag: string, text?: string): HTMLElement {
+  const e = document.createElement(tag);
+  if (text) e.textContent = text;
+  return e;
+}
+
+// Keys and media stay with the page behind the cover otherwise.
+function stopKeys(e: Event): void {
+  if (host && e.target !== host) {
+    e.stopImmediatePropagation();
+    e.preventDefault();
+  }
+}
+
+function silence(): void {
+  document.querySelectorAll('video, audio').forEach((m) => (m as HTMLMediaElement).pause());
+}
+
+// Put the cover back if the page's own scripts take it out.
+const guard = new MutationObserver(() => {
+  if (host && !host.isConnected) document.documentElement.appendChild(host);
+});
+
+function cover(): void {
+  if (host) return;
+  host = document.createElement('div');
+  const root = host.attachShadow({ mode: 'closed' });
+  const style = el('style', CSS);
+  const wrap = el('div');
+  wrap.className = 'wrap';
+  box = el('div') as HTMLDivElement;
+  box.className = 'card';
+  wrap.appendChild(box);
+  root.append(style, wrap);
+  document.documentElement.appendChild(host);
+  guard.observe(document, { childList: true, subtree: true });
+  window.addEventListener('keydown', stopKeys, true);
+  window.addEventListener('keypress', stopKeys, true);
+  hush = setInterval(silence, 500);
+  silence();
+}
+
+function uncover(): void {
+  guard.disconnect();
+  stopTicker();
+  if (hush) clearInterval(hush);
+  hush = null;
+  window.removeEventListener('keydown', stopKeys, true);
+  window.removeEventListener('keypress', stopKeys, true);
+  host?.remove();
+  host = null;
+  box = null;
+}
+
+function stopTicker(): void {
+  if (ticker) clearInterval(ticker);
+  ticker = null;
+}
+
+function drawIdle(): void {
+  cover();
+  stopTicker();
+  if (!box) return;
+  const btn = el('button', 'Open') as HTMLButtonElement;
+  btn.onclick = start;
+  box.replaceChildren(
+    el('h1', site),
+    el('p', `This counts toward your daily limit. Opening takes ${delay} seconds.`),
+    btn
+  );
+  btn.focus();
+}
+
+function drawWait(): void {
+  cover();
+  if (!box) return;
+  const c = el('div', clock(endsAt - Date.now()));
+  c.className = 'clock';
+  box.replaceChildren(el('h1', site), c, el('p', 'Stay on this tab. Leaving starts it over.'));
+  stopTicker();
+  ticker = setInterval(async () => {
+    const left = endsAt - Date.now();
+    c.textContent = clock(Math.max(0, left));
+    if (left > 0) return;
+    stopTicker();
+    show(await send('gatePass'));
+  }, 250);
+}
+
+async function start(): Promise<void> {
+  const r = await send('gateStart');
+  if (!r?.gated) return show(r);
+  delay = r.delay ?? delay;
+  endsAt = Date.now() + (r.waitMs ?? delay * 1000);
+  drawWait();
+}
+
+function show(r: GateReply | null): void {
+  if (!r?.gated) {
+    const wasCovered = !!host;
+    uncover();
+    if (wasCovered) window.dispatchEvent(new Event('sever-gate-open')); // the countdown pill
+    return;
+  }
+  delay = r.delay ?? delay;
+  if (typeof r.waitMs === 'number' && r.waitMs > 0) {
+    endsAt = Date.now() + r.waitMs;
+    drawWait();
+  } else if (typeof r.waitMs === 'number') {
+    send('gatePass').then(show); // the wait ran out while the reply was on its way
+  } else {
+    drawIdle();
+  }
+}
+
+// Cover a page that looks like a daily-limit site straight away, from the cached settings,
+// so it isn't usable while the worker wakes up to answer. The worker has the final say.
+chrome.storage.local.get('cache', (s: { cache?: { settings?: { budget_sites?: string[] } } }) => {
+  const host = location.hostname.toLowerCase();
+  const sites = s.cache?.settings?.budget_sites ?? DEFAULT_SETTINGS.budget_sites;
+  const likely = sites.some((d) => host === d || host.endsWith('.' + d));
+  if (likely && !answered) cover();
+});
+
+let answered = false;
+const check = (): void => {
+  send('gateStatus').then((r) => {
+    answered = true;
+    show(r);
+  });
+};
+
+check();
+
+// Leaving the tab closes the gate, whether it was waiting or already open.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) send('gateReset').then((r) => r?.gated && drawIdle());
+  else check();
+});
+
+// Single-page sites change the address without a page load.
+let lastUrl = location.href;
+setInterval(() => {
+  if (location.href !== lastUrl) {
+    lastUrl = location.href;
+    check();
+  }
+}, 500);

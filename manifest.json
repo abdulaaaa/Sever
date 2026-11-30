@@ -40,6 +40,12 @@
   "content_scripts": [
     {
       "matches": ["http://*/*", "https://*/*"],
+      "js": ["src/content/gate.ts"],
+      "run_at": "document_start",
+      "all_frames": false
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
       "js": ["src/content/countdown.ts", "src/content/typing.ts", "src/content/focus.ts"],
       "run_at": "document_end",
       "all_frames": false
