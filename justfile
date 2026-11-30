@@ -1,4 +1,5 @@
 verify:
+    npm run check
     npm run lint
-    npx --no-install tsc --noEmit
+    npm run format:check
     npm run test
