@@ -4,7 +4,7 @@ import { EXTRA_SITES, EXTRA_PREFIX, PHONE_LIMITS, PHONE_LIMIT_PREFIX } from './c
 import { normHost, normalize, matches } from './match';
 import { schedActive, dayKey } from './schedule';
 import { watchUrl } from './people';
-import { FOCUS_YT_RE, isYouTube, focusSites } from './focus';
+import { FOCUS_YT_RE, isYouTube, focusSites, ytMinimized } from './focus';
 import type {
   Settings,
   ExtensionState,
@@ -170,7 +170,7 @@ export function trackingFor(
 }
 
 // What should happen to this address right now?
-// Returns null (allowed), { id } for a block, { focus: true } or { budget: true }.
+// Returns null (allowed), { id } for a block, { focus: true }, { yt: true } or { budget: true }.
 export function decide(
   url: string,
   st: ExtensionState,
@@ -194,6 +194,8 @@ export function decide(
       return { focus: true };
     // While the timer runs, YouTube is for work and ignores the daily limit.
     if (yt && st.focus.phase === 'focus') return null;
+  } else if (isYouTube(url) && FOCUS_YT_RE.test(normalize(url)) && ytMinimized(st, date)) {
+    return { yt: true };
   }
   if (out && isBudgetSite(url, settings)) return { budget: true };
   return null;

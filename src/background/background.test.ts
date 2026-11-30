@@ -514,3 +514,57 @@ describe('messages to the worker', () => {
     expect(await send({ type: 'focusTab' }, script(BUDGET))).toEqual({ audio: false });
   });
 });
+
+describe('minimize YouTube', () => {
+  let c: ReturnType<typeof fakeChrome>;
+  let f: ReturnType<typeof fakeServer>;
+  const YT_RULE = /youtube\\\.com\/\(feed\|shorts/;
+
+  beforeEach(() => {
+    c = fakeChrome();
+    f = fakeServer();
+    vi.stubGlobal('chrome', c.chrome);
+    vi.stubGlobal('fetch', vi.fn(f.handler));
+    vi.stubGlobal('WebSocket', class {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  // Boots the worker at the given hour today and returns the rules it set.
+  async function rulesAt(hour: number): Promise<chrome.declarativeNetRequest.Rule[]> {
+    const d = new Date();
+    d.setHours(hour, 0, 0, 0);
+    vi.useFakeTimers({ toFake: ['Date'], now: d });
+    f.server.seed();
+    f.server.settings[0].yt_minimize_schedule = {
+      start: '21:00',
+      end: '12:00',
+      days: [0, 1, 2, 3, 4, 5, 6]
+    };
+    const update = vi.spyOn(c.chrome.declarativeNetRequest, 'updateDynamicRules');
+    await reloadExtension(c);
+    const calls = update.mock.calls as unknown as [
+      { addRules: chrome.declarativeNetRequest.Rule[] }
+    ][];
+    return calls.at(-1)?.[0].addRules ?? [];
+  }
+
+  const ytRule = (rules: chrome.declarativeNetRequest.Rule[]) =>
+    rules.find((r) => YT_RULE.test(r.condition.regexFilter || ''));
+
+  it('closes YouTube feeds and Shorts inside the schedule and tells the pages', async () => {
+    const rule = ytRule(await rulesAt(22));
+    expect(rule?.action.redirect?.extensionPath).toBe('/src/pages/blocked/index.html?yt=1');
+    expect(c.chrome.storage.local.data.ytMinimize).toBe(true);
+  });
+
+  it('leaves YouTube alone outside it', async () => {
+    expect(ytRule(await rulesAt(15))).toBeUndefined();
+    expect(c.chrome.storage.local.data.ytMinimize).toBe(false);
+  });
+});

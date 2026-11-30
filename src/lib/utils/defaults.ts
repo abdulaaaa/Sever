@@ -40,7 +40,8 @@ export const DEFAULT_SETTINGS: Settings = {
     'pinterest.com',
     'tumblr.com'
   ],
-  settings_unlock_schedule: null // null = no lock (always unlocked)
+  settings_unlock_schedule: null, // null = no lock (always unlocked)
+  yt_minimize_schedule: NIGHT // YouTube cut down to search and watching from 9pm to noon
 };
 
 export const DEFAULT_FOCUS_CONFIG: FocusConfig = {

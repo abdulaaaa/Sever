@@ -183,6 +183,12 @@
     activeBlocks = Object.entries(groups).map(([end, targets]) => ({
       text: `${targets.join(', ')} until ${timeLabel(end)}`
     }));
+    const yt = st.settings.yt_minimize_schedule;
+    if (!st.focus && yt && schedActive(yt)) {
+      activeBlocks.push({
+        text: `YouTube minimized (feeds, Shorts, recommendations) until ${timeLabel(yt.end)}`
+      });
+    }
     if (st.out) {
       activeBlocks.push({ text: 'All social media (daily limit used up) until midnight' });
     }

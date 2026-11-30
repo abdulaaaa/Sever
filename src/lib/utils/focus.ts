@@ -1,5 +1,6 @@
 // Lock-in mode helpers.
 import { normHost, matches } from './match';
+import { schedActive } from './schedule';
 import type { ExtensionState, FocusDay, FocusState } from '../types';
 
 const YOUTUBE = 'youtube.com';
@@ -57,4 +58,16 @@ export function focusSites(
 ): string[] {
   const all = [...st.settings.budget_sites, ...st.focusConfig.sites, ...(st.focus?.sites || [])];
   return [...new Set(all.map(normHost))].filter((d) => d !== YOUTUBE);
+}
+
+// YouTube is cut down to search and watching during a lock-in session, and
+// inside the "Minimize YouTube" schedule.
+export function ytMinimized(
+  st: {
+    settings: Pick<ExtensionState['settings'], 'yt_minimize_schedule'>;
+    focus?: FocusState | null;
+  },
+  date: Date = new Date()
+): boolean {
+  return !!st.focus || schedActive(st.settings.yt_minimize_schedule ?? null, date);
 }
