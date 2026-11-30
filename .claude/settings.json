@@ -13,7 +13,15 @@
   },
   "hooks": {
     "Stop": [
-      { "hooks": [{ "type": "command", "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/verify.sh", "args": [] }] }
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/verify.sh",
+            "args": []
+          }
+        ]
+      }
     ]
   }
 }
