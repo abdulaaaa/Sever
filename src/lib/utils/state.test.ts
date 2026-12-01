@@ -9,7 +9,8 @@ import {
   trackingFor,
   creditUsage,
   countsWhileIdle,
-  decide
+  decide,
+  isAllowed
 } from './state';
 import { isSiteTarget } from './match';
 import { DEFAULT_BLOCKS, DEFAULT_SETTINGS, DEFAULT_FOCUS_CONFIG } from './defaults';
@@ -290,6 +291,17 @@ describe('decide', () => {
   it('lets an allow rule win over a block', () => {
     expect(decide('https://www.linkedin.com/jobs/view/1', state(), NIGHT)).toBeNull();
     expect(decide('https://www.linkedin.com/feed', state(), NIGHT)).toEqual({ id: 'default-4' });
+  });
+
+  it("always lets LinkedIn's outbound link pages through, so Apply reaches the company site", () => {
+    const apply =
+      'https://www.linkedin.com/safety/go/?url=https%3A%2F%2Fjobs.example.com%2F1&urlhash=x';
+    expect(decide(apply, state(), NIGHT)).toBeNull();
+    expect(
+      decide('https://www.linkedin.com/redir/redirect?url=https%3A%2F%2Fa.com', state(), NIGHT)
+    ).toBeNull();
+    expect(isAllowed(apply, [])).toBe(true);
+    expect(isAllowed('https://www.linkedin.com/safety', [])).toBe(false);
   });
 
   it('prefers a person block over a plain block on the same address', () => {

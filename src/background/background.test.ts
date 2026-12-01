@@ -563,6 +563,17 @@ describe('minimize YouTube', () => {
     expect(c.chrome.storage.local.data.ytMinimize).toBe(true);
   });
 
+  it("always allows LinkedIn's outbound link pages in Chrome's blocker", async () => {
+    const allows = (await rulesAt(22)).filter((r) => r.action.type === 'allow');
+    const hit = (url: string) =>
+      allows.some((r) => new RegExp(r.condition.regexFilter || '^$').test(url));
+    expect(hit('https://www.linkedin.com/safety/go/?url=https%3A%2F%2Fjobs.example.com')).toBe(
+      true
+    );
+    expect(hit('https://www.linkedin.com/redir/redirect?url=https%3A%2F%2Fa.com')).toBe(true);
+    expect(hit('https://www.linkedin.com/feed/')).toBe(false);
+  });
+
   it('leaves YouTube alone outside it', async () => {
     expect(ytRule(await rulesAt(15))).toBeUndefined();
     expect(c.chrome.storage.local.data.ytMinimize).toBe(false);

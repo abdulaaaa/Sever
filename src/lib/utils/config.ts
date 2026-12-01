@@ -5,6 +5,11 @@ export const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_KEY;
 // Dev mode bypasses settings lock
 export const DEV_MODE = import.meta.env.VITE_DEV_MODE === 'true';
 
+// Pages that are always allowed whatever the blocks say. LinkedIn's outbound link pages only
+// send you on to another site (a job's Apply button goes through them), and that site is
+// still checked against its own blocks.
+export const ALWAYS_ALLOWED = ['linkedin.com/safety/go', 'linkedin.com/redir/redirect'];
+
 // Sites whose time is recorded for the analytics page but never counted against the daily limit
 export const EXTRA_SITES = ['youtube.com', 'whatsapp.com'];
 // That time is stored under its own site key ("extra:youtube.com"), so it stays apart from

@@ -6,9 +6,11 @@ import {
   creditUsage,
   countsWhileIdle,
   addOpenPhone,
-  budgetSiteFor
+  budgetSiteFor,
+  isAllowed
 } from '../lib/utils/state';
-import { matches, domainsFor, pageRegex, isSiteTarget } from '../lib/utils/match';
+import { ALWAYS_ALLOWED } from '../lib/utils/config';
+import { domainsFor, pageRegex, isSiteTarget } from '../lib/utils/match';
 import { schedActive, dayKey } from '../lib/utils/schedule';
 import { watchTerms, isWatchScope } from '../lib/utils/people';
 import {
@@ -221,6 +223,15 @@ async function applyRules(st: ExtensionState): Promise<void> {
   const rules: chrome.declarativeNetRequest.Rule[] = [];
   let id = 1;
 
+  for (const target of ALWAYS_ALLOWED) {
+    rules.push({
+      id: id++,
+      priority: 100,
+      action: { type: chrome.declarativeNetRequest.RuleActionType.ALLOW },
+      condition: condition(target)
+    });
+  }
+
   for (const b of st.blocks) {
     if (b.kind === 'allow') {
       rules.push({
@@ -339,7 +350,7 @@ async function activeTab(st: ExtensionState): Promise<{ id: number; url: string 
   // "audible" stays true for a tab muted in Chrome, so check that too.
   const playing = !!tab.audible && !tab.mutedInfo?.muted;
   if (idle !== 'active' && !countsWhileIdle(tab.url, playing, st)) return null;
-  if (st.blocks.some((b) => b.kind === 'allow' && matches(tab.url!, b.target))) return null;
+  if (isAllowed(tab.url!, st.blocks)) return null;
   return { id: tab.id ?? -1, url: tab.url };
 }
 
@@ -381,7 +392,7 @@ async function track(): Promise<ExtensionState> {
 // is blocked anyway (limit used up, lock-in session), or on an always-allowed page.
 function gateSite(url: string, st: ExtensionState): string | null {
   if (!openDelay(st.settings) || st.out || decide(url, st)) return null;
-  if (st.blocks.some((b) => b.kind === 'allow' && matches(url, b.target))) return null;
+  if (isAllowed(url, st.blocks)) return null;
   return budgetSiteFor(url, st.settings);
 }
 
@@ -908,7 +919,7 @@ chrome.runtime.onMessage.addListener(
       serial(async () => {
         const st = await loadState();
         const url = sender.tab?.url || '';
-        const allowed = st.blocks.some((b) => b.kind === 'allow' && matches(url, b.target));
+        const allowed = isAllowed(url, st.blocks);
         const active = !allowed && isWatchScope(url, st);
         reply({ active, terms: active ? watchTerms(st) : [] });
       });
@@ -982,11 +993,7 @@ chrome.runtime.onMessage.addListener(
         }
 
         const url = sender.tab?.url;
-        if (
-          !url ||
-          decide(url, st) ||
-          st.blocks.some((b) => b.kind === 'allow' && matches(url, b.target))
-        ) {
+        if (!url || decide(url, st) || isAllowed(url, st.blocks)) {
           reply({ show: false });
           return;
         }

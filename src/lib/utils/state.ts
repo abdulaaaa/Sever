@@ -1,11 +1,18 @@
 // Current state and the decision about what to do with an address.
 import { DEFAULT_BLOCKS, DEFAULT_SETTINGS, DEFAULT_FOCUS_CONFIG } from './defaults';
-import { EXTRA_SITES, EXTRA_PREFIX, PHONE_LIMITS, PHONE_LIMIT_PREFIX } from './config';
+import {
+  EXTRA_SITES,
+  EXTRA_PREFIX,
+  PHONE_LIMITS,
+  PHONE_LIMIT_PREFIX,
+  ALWAYS_ALLOWED
+} from './config';
 import { normHost, normalize, matches } from './match';
 import { schedActive, dayKey } from './schedule';
 import { watchUrl } from './people';
 import { FOCUS_YT_RE, isYouTube, focusSites, ytMinimized } from './focus';
 import type {
+  Block,
   Settings,
   ExtensionState,
   DecisionResult,
@@ -169,6 +176,14 @@ export function trackingFor(
   return extra ? { since: now, site: extra, extra: true } : null;
 }
 
+// Is this address on an always-allowed page: one of the user's allow rules or a built-in one?
+export function isAllowed(url: string, blocks: Block[]): boolean {
+  return (
+    ALWAYS_ALLOWED.some((t) => matches(url, t)) ||
+    blocks.some((b) => b.kind === 'allow' && matches(url, b.target))
+  );
+}
+
 // What should happen to this address right now?
 // Returns null (allowed), { id } for a block, { focus: true }, { yt: true } or { budget: true }.
 export function decide(
@@ -178,7 +193,7 @@ export function decide(
 ): DecisionResult | null {
   if (!normalize(url)) return null;
   const { blocks, settings, out } = st;
-  if (blocks.some((b) => b.kind === 'allow' && matches(url, b.target))) return null;
+  if (isAllowed(url, blocks)) return null;
   const always = blocks.filter((b) => b.kind !== 'allow' && !b.schedule);
   always.sort((a, b) => (b.person ? 1 : 0) - (a.person ? 1 : 0));
   for (const b of always) if (matches(url, b.target)) return { id: b.id };
