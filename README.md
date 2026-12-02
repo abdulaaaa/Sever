@@ -288,8 +288,6 @@ just verify          # check, lint, format:check and test in one go
 
 Reload the extension in `chrome://extensions/` after a build. Tests live next to the code as `*.test.ts` and use stub configuration, never your `.env`. GitHub Actions runs check, lint, format:check, test and build on pushes to `main` and on pull requests.
 
-To skip the settings lock while testing, build with `VITE_DEV_MODE=true` (in `.env` or on the command line). Rebuild without it afterwards.
-
 ### Tech stack
 
 TypeScript 5.6, Svelte 5, Vite 5.4 with `@crxjs/vite-plugin`, `@supabase/postgrest-js`, Vitest, ESLint and Prettier. The extension uses Chrome's `declarativeNetRequest`, `storage`, `alarms`, `idle`, `tabs` and `webNavigation` APIs.

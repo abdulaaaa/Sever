@@ -8,8 +8,7 @@ export default defineConfig({
     include: ['src/**/*.test.ts'],
     env: {
       VITE_SUPABASE_URL: 'http://localhost:54321',
-      VITE_SUPABASE_KEY: 'test-key',
-      VITE_DEV_MODE: 'false'
+      VITE_SUPABASE_KEY: 'test-key'
     }
   }
 });

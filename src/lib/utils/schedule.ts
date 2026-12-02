@@ -1,5 +1,4 @@
 // Schedules and the settings lock.
-import { DEV_MODE } from './config';
 import type { Schedule, Settings } from '../types';
 
 // ---------- schedules ----------
@@ -49,7 +48,6 @@ export const scheduleLabel = (s: Schedule): string =>
 
 // ---------- settings lock ----------
 export function isSettingsLocked(settings: Settings, date: Date = new Date()): boolean {
-  if (DEV_MODE) return false; // Dev mode bypasses lock
   if (!settings.settings_unlock_schedule) return false; // No schedule = never locked
   return !schedActive(settings.settings_unlock_schedule, date); // Locked when NOT in unlock window
 }

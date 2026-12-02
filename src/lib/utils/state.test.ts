@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { SUPABASE_URL, SUPABASE_KEY, DEV_MODE } from './config';
+import { SUPABASE_URL, SUPABASE_KEY } from './config';
 import {
   limitUsage,
   addOpenPhone,
@@ -29,7 +29,6 @@ describe('test environment', () => {
   it('uses stub configuration, not the real .env', () => {
     expect(SUPABASE_URL).toBe('http://localhost:54321');
     expect(SUPABASE_KEY).toBe('test-key');
-    expect(DEV_MODE).toBe(false);
   });
 
   it('loads state.ts without a configuration error', async () => {

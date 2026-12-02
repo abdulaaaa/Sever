@@ -102,12 +102,12 @@ describe('isSettingsLocked', () => {
     expect(isSettingsLocked(settings(OFFICE), at(4, 10))).toBe(true);
   });
 
-  it('is never locked in dev mode', async () => {
+  it('stays locked even when built with VITE_DEV_MODE=true', async () => {
+    vi.stubEnv('VITE_DEV_MODE', 'true');
     vi.resetModules();
-    vi.doMock('./config', () => ({ DEV_MODE: true }));
-    const dev = await import('./schedule');
-    expect(dev.isSettingsLocked(settings(OFFICE), at(5, 18))).toBe(false);
-    vi.doUnmock('./config');
+    const fresh = await import('./schedule');
+    expect(fresh.isSettingsLocked(settings(OFFICE), at(5, 18))).toBe(true);
+    vi.unstubAllEnvs();
     vi.resetModules();
   });
 });
