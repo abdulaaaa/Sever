@@ -6,6 +6,7 @@ import {
   scheduleLabel,
   isSettingsLocked,
   nextUnlockTime,
+  lockClock,
   dayKey
 } from './schedule';
 import { DEFAULT_SETTINGS } from './defaults';
@@ -100,6 +101,31 @@ describe('isSettingsLocked', () => {
     expect(isSettingsLocked(settings(OFFICE), at(5, 10))).toBe(false);
     expect(isSettingsLocked(settings(OFFICE), at(5, 18))).toBe(true);
     expect(isSettingsLocked(settings(OFFICE), at(4, 10))).toBe(true);
+  });
+
+  it('reads the window in the stored time zone, like the database', () => {
+    const office = { ...settings(OFFICE) };
+    // 12:00 UTC on Monday 5 Jan 2026 is 21:00 in Tokyo and 07:00 in New York
+    const noonUtc = new Date(Date.UTC(2026, 0, 5, 12, 0));
+    expect(isSettingsLocked({ ...office, time_zone: 'UTC' }, noonUtc)).toBe(false);
+    expect(isSettingsLocked({ ...office, time_zone: 'Asia/Tokyo' }, noonUtc)).toBe(true);
+    expect(isSettingsLocked({ ...office, time_zone: 'America/New_York' }, noonUtc)).toBe(true);
+  });
+
+  it('is locked with a schedule missing its times', () => {
+    const broken = { days: [0, 1, 2, 3, 4, 5, 6] } as unknown as Schedule;
+    expect(isSettingsLocked({ ...settings(broken), time_zone: 'UTC' }, at(5, 10))).toBe(true);
+  });
+
+  it('gives the next unlock in the stored time zone', () => {
+    // Monday 5 Jan 2026, 20:00 UTC is 05:00 Tuesday in Tokyo: today's window is still ahead there
+    const late = new Date(Date.UTC(2026, 0, 5, 20, 0));
+    expect(lockClock({ ...settings(OFFICE), time_zone: 'Asia/Tokyo' }, late).getHours()).toBe(5);
+    expect(lockClock({ ...settings(OFFICE), time_zone: null }, late)).toBe(late);
+  });
+
+  it('is locked with a zone it cannot read', () => {
+    expect(isSettingsLocked({ ...settings(OFFICE), time_zone: 'Not/AZone' }, at(5, 10))).toBe(true);
   });
 
   it('stays locked even when built with VITE_DEV_MODE=true', async () => {

@@ -30,7 +30,8 @@ export function isLoosening(op: ChangeOp, settings: Settings, blocks: Block[]): 
     case 'yt_schedule':
       return !!settings.yt_minimize_schedule;
     case 'time_zone':
-      return !!settings.time_zone;
+      // Any change moves the unlock window, even filling in an empty zone.
+      return (op.tz || null) !== (settings.time_zone || null);
     case 'blocks_delete':
       return blocks.some((b) => op.ids.includes(b.id) && b.kind !== 'allow');
     case 'block_update': {

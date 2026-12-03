@@ -141,6 +141,16 @@ BEGIN
   -- A lock with no time zone counts as locked
   v := t.mk(t.win(-1, 1), NULL);
   PERFORM t.locked('UPDATE public.settings SET daily_limit_minutes = 500 WHERE user_id = {u}', v);
+  -- and its zone can't be filled in at once, or a zone whose window is open now would unlock it
+  PERFORM t.locked('UPDATE public.settings SET time_zone = ''UTC'' WHERE user_id = {u}', v);
+  -- A lock schedule missing its times counts as locked, not open
+  v := t.mk('{"days":[0,1,2,3,4,5,6]}'::jsonb, 'UTC');
+  PERFORM t.locked('UPDATE public.settings SET daily_limit_minutes = 500 WHERE user_id = {u}', v);
+  v := t.mk('{"start":"00:00"}'::jsonb, 'UTC');
+  PERFORM t.locked('UPDATE public.settings SET daily_limit_minutes = 500 WHERE user_id = {u}', v);
+  -- With no lock, the zone can be set straight away
+  n := t.mk(NULL, NULL);
+  PERFORM t.ok('UPDATE public.settings SET time_zone = ''UTC'' WHERE user_id = {u}', n);
   -- Turning the lock on is not loosening
   n := t.mk(NULL, 'UTC');
   PERFORM t.ok(format('UPDATE public.settings SET settings_unlock_schedule = %L WHERE user_id = {u}', t.win(2, 3)), n);

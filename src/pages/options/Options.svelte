@@ -6,7 +6,8 @@
     scheduleLabel,
     schedActive,
     isSettingsLocked,
-    nextUnlockTime
+    nextUnlockTime,
+    lockClock
   } from '../../lib/utils/schedule';
   import { videoId } from '../../lib/utils/focus';
   import {
@@ -394,7 +395,7 @@
       lockEnd = lockSched.end;
       lockDays = [...lockSched.days];
       isLocked = isSettingsLocked(st.settings);
-      lockNextUnlock = isLocked ? nextUnlockTime(lockSched) : '';
+      lockNextUnlock = isLocked ? nextUnlockTime(lockSched, lockClock(st.settings)) : '';
     } else {
       isLocked = false;
       lockNextUnlock = '';

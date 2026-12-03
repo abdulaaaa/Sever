@@ -80,6 +80,10 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     RETURN FALSE;
   END;
+  -- A schedule missing a time is never an open window: the lock fails closed.
+  IF v_st IS NULL OR v_en IS NULL OR v_local IS NULL THEN
+    RETURN FALSE;
+  END IF;
   v_now := extract(hour FROM v_local)::integer * 60 + extract(minute FROM v_local)::integer;
   v_d := extract(dow FROM v_local)::integer;
   v_y := (v_d + 6) % 7;
@@ -113,7 +117,7 @@ BEGIN
   IF NOT FOUND THEN
     RETURN FALSE;
   END IF;
-  RETURN NOT public.sever_window_at(v_sched, v_tz, p_at);
+  RETURN NOT COALESCE(public.sever_window_at(v_sched, v_tz, p_at), FALSE);
 END;
 $$ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '';
 
@@ -153,7 +157,9 @@ BEGIN
      AND n.settings_unlock_schedule IS DISTINCT FROM o.settings_unlock_schedule THEN RETURN TRUE; END IF;
   IF o.yt_minimize_schedule IS NOT NULL AND jsonb_typeof(o.yt_minimize_schedule) <> 'null'
      AND n.yt_minimize_schedule IS DISTINCT FROM o.yt_minimize_schedule THEN RETURN TRUE; END IF;
-  IF o.time_zone IS NOT NULL AND n.time_zone IS DISTINCT FROM o.time_zone THEN RETURN TRUE; END IF;
+  -- Any change of zone moves the window, even filling in an empty one: otherwise a zone whose
+  -- window is open right now would unlock everything. With no lock it never has to wait.
+  IF n.time_zone IS DISTINCT FROM o.time_zone THEN RETURN TRUE; END IF;
   RETURN FALSE;
 END;
 $$ LANGUAGE plpgsql IMMUTABLE SET search_path = '';

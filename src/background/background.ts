@@ -44,8 +44,12 @@ import {
   addSiteUsage,
   addFocus,
   applyPending,
-  updateSettings
+  updateSettings,
+  fetchPending,
+  queueChange,
+  LockedError
 } from '../lib/services/supa';
+import { changeLabel } from '../lib/utils/queue';
 import type {
   ExtensionState,
   DecisionResult,
@@ -159,6 +163,19 @@ async function flushFocus(): Promise<void> {
   await chrome.storage.local.set({ pendingFocus });
 }
 
+// With the settings lock on, the database makes even the first time zone wait 24 hours, so a
+// zone can't be picked to open the window. Queue it, once.
+async function queueTimeZone(tz: string): Promise<void> {
+  try {
+    const pending = await fetchPending();
+    if (pending.some((p) => p.change.op === 'time_zone')) return;
+    const op = { op: 'time_zone', tz } as const;
+    await queueChange(op, changeLabel(op, []));
+  } catch (e) {
+    console.warn('Sever: time zone not queued:', e);
+  }
+}
+
 async function sync(): Promise<void> {
   try {
     await flushPending();
@@ -200,7 +217,8 @@ async function sync(): Promise<void> {
           await updateSettings(userId, { time_zone: tz });
           s.time_zone = tz;
         } catch (e) {
-          console.warn('Sever: time zone not saved:', e);
+          if (e instanceof LockedError) await queueTimeZone(tz);
+          else console.warn('Sever: time zone not saved:', e);
         }
       }
     }

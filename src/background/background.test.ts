@@ -36,6 +36,8 @@ function fakeServer() {
     afterAddUsage: null as null | (() => void),
     log: [] as string[], // the order of reads and queue calls
     applyStatus: 200, // status for rpc/apply_pending
+    tzLocked: false, // the database refuses the time zone write (a lock is set)
+    queued: [] as Row[], // rows posted to pending_changes
     tzPatches: [] as unknown[],
     usage: 0, // today's seconds in the usage table
     siteUsage: {} as Record<string, number>, // seconds per site key in site_usage, any day
@@ -101,6 +103,14 @@ function fakeServer() {
       return reply(200, 0);
     }
     if (table === 'rpc/phone_open_seconds') return reply(200, []);
+    if (table === 'pending_changes') {
+      if (req.method === 'POST') {
+        server.queued.push((await req.json()) as Row);
+        return reply(201, []);
+      }
+      return reply(200, server.queued);
+    }
+
     if (table === 'usage' && req.method === 'GET') {
       return reply(200, asUser && server.usage ? [{ seconds: server.usage }] : []);
     }
@@ -125,6 +135,10 @@ function fakeServer() {
       const added = body.map((r) => ({ ...r, id: crypto.randomUUID(), user_id: USER_ID }));
       rows.push(...added);
       return reply(201, added);
+    }
+
+    if (req.method === 'PATCH' && table === 'settings' && server.tzLocked) {
+      return reply(400, { code: 'P0001', message: 'locked: queue this change' });
     }
 
     if (req.method === 'PATCH' && table === 'settings') {
@@ -916,6 +930,18 @@ describe('the queue and the time zone during a sync', () => {
     });
     const cache = c.chrome.storage.local.data.cache as { settings: { time_zone?: string } };
     expect(cache.settings.time_zone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  });
+
+  it('queues the time zone once when the database says it must wait', async () => {
+    f.server.seed();
+    f.server.tzLocked = true;
+    await reloadExtension(c);
+    await reloadExtension(c);
+    expect(f.server.queued).toHaveLength(1);
+    expect(f.server.queued[0]).toMatchObject({
+      change: { op: 'time_zone', tz: Intl.DateTimeFormat().resolvedOptions().timeZone }
+    });
+    expect(c.chrome.storage.local.data.lastError).toBeNull();
   });
 
   it('carries on when apply_pending is missing', async () => {

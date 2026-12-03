@@ -51,9 +51,12 @@ describe('isLoosening', () => {
     expect(loose({ op: 'yt_schedule', schedule: null }, yt)).toBe(true);
     expect(loose({ op: 'yt_schedule', schedule: sched2 }, yt)).toBe(true);
   });
-  it('time_zone: loosens only when one is set now', () => {
-    expect(loose({ op: 'time_zone', tz: 'Europe/London' })).toBe(false);
-    expect(loose({ op: 'time_zone', tz: 'Europe/London' }, { ...base, time_zone: '' })).toBe(false);
+  it('time_zone: any change loosens, even filling in an empty one (it moves the window)', () => {
+    expect(loose({ op: 'time_zone', tz: 'Europe/London' })).toBe(true);
+    expect(loose({ op: 'time_zone', tz: 'Europe/London' }, { ...base, time_zone: '' })).toBe(true);
+    expect(
+      loose({ op: 'time_zone', tz: 'Europe/London' }, { ...base, time_zone: 'Europe/London' })
+    ).toBe(false);
     expect(
       loose({ op: 'time_zone', tz: 'Asia/Tokyo' }, { ...base, time_zone: 'Europe/London' })
     ).toBe(true);
