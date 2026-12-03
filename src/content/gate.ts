@@ -2,12 +2,8 @@
 // through the countdown. Leaving the tab starts it over. The worker keeps the clock and decides
 // when the gate is open; this only draws it.
 import { DEFAULT_SETTINGS } from '../lib/utils/defaults';
-
-interface GateReply {
-  gated: boolean;
-  delay?: number;
-  waitMs?: number | null; // time left on a wait already running
-}
+import { windowTimers } from '../lib/utils/window';
+import type { GateReply } from '../lib/types';
 
 let host: HTMLDivElement | null = null;
 let box: HTMLDivElement | null = null;
@@ -15,6 +11,11 @@ let ticker: ReturnType<typeof setInterval> | null = null;
 let hush: ReturnType<typeof setInterval> | null = null;
 let endsAt = 0;
 let delay = 30;
+let minutes = 5; // the access window, for the idle text
+let lockTimer: ReturnType<typeof setTimeout> | null = null;
+let warnTimer: ReturnType<typeof setTimeout> | null = null;
+let fadeTimer: ReturnType<typeof setTimeout> | null = null;
+let bar: HTMLDivElement | null = null;
 
 const CSS = `
   :host { all: initial; }
@@ -34,6 +35,21 @@ const CSS = `
     border: 0; background: #b4441f; color: #fff; cursor: pointer;
   }
   button:focus-visible { outline: 3px solid #e8a487; outline-offset: 2px; }
+`;
+
+const BAR_CSS = `
+  :host { all: initial; }
+  .bar {
+    position: fixed; top: 12px; left: 50%; transform: translateX(-50%);
+    z-index: 2147483647; pointer-events: none;
+    padding: 8px 16px; border-radius: 999px; white-space: nowrap;
+    background: #faf9f6; color: #1f1f1d; border: 1px solid #b4441f;
+    box-shadow: 0 2px 12px rgba(0, 0, 0, .18);
+    font: 600 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+    opacity: 1; transition: opacity 1s ease;
+  }
+  .bar.out { opacity: 0; }
+  @media (prefers-color-scheme: dark) { .bar { background: #1b1b1a; color: #ecebe6; } }
 `;
 
 const send = (type: string): Promise<GateReply | null> =>
@@ -84,6 +100,7 @@ function watchRoot(): void {
 
 function cover(): void {
   if (host) return;
+  dropBar();
   host = document.createElement('div');
   const root = host.attachShadow({ mode: 'closed' });
   const style = el('style', CSS);
@@ -113,9 +130,55 @@ function uncover(): void {
   box = null;
 }
 
+function dropBar(): void {
+  if (fadeTimer) clearTimeout(fadeTimer);
+  fadeTimer = null;
+  bar?.remove();
+  bar = null;
+}
+
+// A small notice that the site is about to lock again. It never takes clicks and fades on its own.
+function warn(): void {
+  dropBar();
+  const root = document.documentElement;
+  if (!root || host) return;
+  bar = document.createElement('div');
+  const shadow = bar.attachShadow({ mode: 'closed' });
+  const note = el('div', `${site} locks in 30 seconds`);
+  note.className = 'bar';
+  shadow.append(el('style', BAR_CSS), note);
+  root.appendChild(bar);
+  fadeTimer = setTimeout(() => {
+    note.classList.add('out');
+    fadeTimer = setTimeout(dropBar, 1000);
+  }, 5000);
+}
+
+function stopWindowTimers(): void {
+  if (lockTimer) clearTimeout(lockTimer);
+  if (warnTimer) clearTimeout(warnTimer);
+  lockTimer = warnTimer = null;
+}
+
+// While the window is open: warn shortly before it ends, and check again when it does.
+// endsAt is absolute, so every fresh reply reschedules correctly.
+function watchWindow(until: number): void {
+  const t = windowTimers(until, Date.now());
+  if (t.warnIn !== null) warnTimer = setTimeout(warn, t.warnIn);
+  lockTimer = setTimeout(check, t.lockIn);
+}
+
 function stopTicker(): void {
   if (ticker) clearInterval(ticker);
   ticker = null;
+}
+
+function idleText(): string {
+  const m = `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
+  const tail = `the whole ${minutes} comes off your daily limit.`;
+  if (delay <= 0) return `Opening gives you ${m}, and ${tail}`;
+  const s = `${delay} ${delay === 1 ? 'second' : 'seconds'}`;
+  return `Opening takes ${s}, then you get ${m}, and ${tail}`;
 }
 
 function drawIdle(): void {
@@ -124,11 +187,7 @@ function drawIdle(): void {
   if (!box) return;
   const btn = el('button', 'Open') as HTMLButtonElement;
   btn.onclick = start;
-  box.replaceChildren(
-    el('h1', site),
-    el('p', `This counts toward your daily limit. Opening takes ${delay} seconds.`),
-    btn
-  );
+  box.replaceChildren(el('h1', site), el('p', idleText()), btn);
   btn.focus();
 }
 
@@ -157,13 +216,17 @@ async function start(): Promise<void> {
 }
 
 function show(r: GateReply | null): void {
+  stopWindowTimers();
   if (!r?.gated) {
     const wasCovered = !!host;
     uncover();
     if (wasCovered) window.dispatchEvent(new Event('sever-gate-open')); // the countdown pill
+    if (r && typeof r.endsAt === 'number') watchWindow(r.endsAt);
     return;
   }
+  dropBar();
   delay = r.delay ?? delay;
+  minutes = r.windowMinutes ?? 5;
   if (typeof r.waitMs === 'number' && r.waitMs > 0) {
     endsAt = Date.now() + r.waitMs;
     drawWait();
@@ -195,7 +258,14 @@ check();
 
 // Leaving the tab closes the gate, whether it was waiting or already open.
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) send('gateReset').then((r) => r?.gated && drawIdle());
+  if (document.hidden)
+    send('gateReset').then((r) => {
+      if (r?.gated) drawIdle();
+      else if (r && typeof r.endsAt === 'number') {
+        stopWindowTimers();
+        watchWindow(r.endsAt);
+      }
+    });
   else check();
 });
 
