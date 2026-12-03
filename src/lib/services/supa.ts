@@ -9,8 +9,25 @@ import type {
   SiteUsageRow,
   UsageDayRow,
   FocusDay,
-  FocusDayRow
+  FocusDayRow,
+  ChangeOp,
+  PendingChange
 } from '../types';
+
+// The database refused a change that loosens Sever outside the unlock window
+// (supabase/queue.sql). The page queues it instead.
+export class LockedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'LockedError';
+  }
+}
+
+function dbError(error: { message: string }): Error {
+  return error.message.startsWith('locked')
+    ? new LockedError(error.message)
+    : new Error(`Database error: ${error.message}`);
+}
 
 // Session management (still use chrome.storage for persistence)
 async function getSession(): Promise<Session | null> {
@@ -170,28 +187,28 @@ export async function updateSettings(userId: string, updates: Partial<Settings>)
       .update({ ...updates, updated_at: new Date().toISOString() })
       .eq('user_id', userId);
 
-    if (error) throw new Error(`Database error: ${error.message}`);
+    if (error) throw dbError(error);
   });
 }
 
 export async function insertBlock(row: Partial<Block>): Promise<void> {
   return withAuth(async (supabase) => {
     const { error } = await supabase.from('blocks').insert([row]);
-    if (error) throw new Error(`Database error: ${error.message}`);
+    if (error) throw dbError(error);
   });
 }
 
 export async function deleteBlock(id: string): Promise<void> {
   return withAuth(async (supabase) => {
     const { error } = await supabase.from('blocks').delete().eq('id', id);
-    if (error) throw new Error(`Database error: ${error.message}`);
+    if (error) throw dbError(error);
   });
 }
 
 export async function updateBlock(id: string, updates: Partial<Block>): Promise<void> {
   return withAuth(async (supabase) => {
     const { error } = await supabase.from('blocks').update(updates).eq('id', id);
-    if (error) throw new Error(`Database error: ${error.message}`);
+    if (error) throw dbError(error);
   });
 }
 
@@ -273,5 +290,41 @@ export async function fetchFocusSince(fromDay: string): Promise<FocusDayRow[]> {
 
     if (error) throw new Error(`Database error: ${error.message}`);
     return data || [];
+  });
+}
+
+// ---------- the 24-hour queue ----------
+// A loosening change made outside the unlock window. The database sets when it applies.
+export async function queueChange(change: ChangeOp, label: string): Promise<void> {
+  return withAuth(async (supabase) => {
+    const { error } = await supabase.from('pending_changes').insert({ change, label });
+    if (error) throw dbError(error);
+  });
+}
+
+export async function fetchPending(): Promise<PendingChange[]> {
+  return withAuth(async (supabase) => {
+    const { data, error } = await supabase
+      .from('pending_changes')
+      .select('id, change, label, created_at, apply_after')
+      .order('apply_after', { ascending: true });
+    if (error) throw dbError(error);
+    return data || [];
+  });
+}
+
+export async function cancelPending(id: string): Promise<void> {
+  return withAuth(async (supabase) => {
+    const { error } = await supabase.from('pending_changes').delete().eq('id', id);
+    if (error) throw dbError(error);
+  });
+}
+
+// Applies the changes that have waited 24 hours. Returns how many were applied.
+export async function applyPending(): Promise<number> {
+  return withAuth(async (supabase) => {
+    const { data, error } = await supabase.rpc('apply_pending');
+    if (error) throw dbError(error);
+    return data ?? 0;
   });
 }
