@@ -146,8 +146,6 @@ iOS Shortcuts automations report when an app is opened and closed, and the datab
 |---|---|---|
 | Instagram | Yes, 15-minute allowance | Instagram (phone) |
 | LinkedIn | Yes, 5-minute allowance | LinkedIn (phone) |
-| YouTube | No, tracked only | YouTube (phone) |
-| WhatsApp | No, tracked only | WhatsApp (phone) |
 
 - **While an app is open**: its time so far shows on the laptop within about a minute and counts against the limit. The final time is saved when the app closes.
 - **Missed closes**: one session adds at most 2 hours, so a missed close can't add a whole day. If an app is opened again before its close arrived, the earlier open counts as nothing.
@@ -185,11 +183,7 @@ Click **Analytics** in the popup to see time per daily-limit site per day, and e
 
 - **Weekly table**: switch between **Average per day** and **Total**. The current week covers the days so far. The **This week** and **Last week** tiles show the average with the week's total underneath.
 - **Phone columns**: Instagram (phone) and LinkedIn (phone) count as limit time and rank like any other limit site.
-- **Tracked-only time**: YouTube and WhatsApp, on the web and on the iPhone, are recorded but never count against the limit. They keep being recorded after the limit is used up. The tiles show **Limit sites** and **With YouTube + WhatsApp** side by side, and a switch adds them to the chart and tables.
-- **YouTube in the browser** keeps counting while a video plays with sound, even with no mouse or keyboard input. It stops when the video is paused or muted, or when the screen locks. YouTube during a lock-in session shows in the lock-in table as "On YouTube" instead.
-- **Lock-in sessions** are listed with their length and how each one went.
-
-If you add YouTube or WhatsApp to your daily-limit sites, it counts against the limit from then on. Earlier time stays where it was, so nothing is counted twice.
+- **Lock-in sessions** are listed with their length and how each one went. YouTube watched during a session shows there as "On YouTube".
 
 ### Settings lock
 
@@ -201,7 +195,7 @@ Every Chrome profile or device you sign in on shares the same blocks, settings a
 
 ## iPhone setup (optional)
 
-This sends Instagram, LinkedIn, YouTube and WhatsApp time from your iPhone. [iPhone apps](#iphone-apps) explains how it's counted.
+This sends Instagram and LinkedIn time from your iPhone. [iPhone apps](#iphone-apps) explains how it's counted.
 
 ### 1. Add the phone tables and function
 
@@ -221,14 +215,12 @@ VALUES (
 
 ### 3. Create the Shortcuts automations
 
-Create eight automations, an opened one and a closed one for each app:
+Create four automations, an opened one and a closed one for each app:
 
 | App | `p_app` | Automations |
 |---|---|---|
 | Instagram | `instagram` | Is Opened → `open`, Is Closed → `close` |
 | LinkedIn | `linkedin` | Is Opened → `open`, Is Closed → `close` |
-| YouTube | `youtube` | Is Opened → `open`, Is Closed → `close` |
-| WhatsApp | `whatsapp` | Is Opened → `open`, Is Closed → `close` |
 
 For each one:
 
@@ -261,13 +253,13 @@ The app's row should show about 60 seconds. If nothing arrives, run the automati
 
 ### Security
 
-The URL and anon key are the same values the extension uses, and on their own they can't do anything here. The secret is what lets the phone add time, and only for these four apps. Someone holding it could use up website time through Instagram or LinkedIn (at most 2 hours per session), but couldn't read anything or remove time. To stop a phone from adding time, delete its row from `phone_tokens`.
+The URL and anon key are the same values the extension uses, and on their own they can't do anything here. The secret is what lets the phone add time, and only for these two apps. Someone holding it could use up website time through Instagram or LinkedIn (at most 2 hours per session), but couldn't read anything or remove time. To stop a phone from adding time, delete its row from `phone_tokens`.
 
 ## Upgrading an existing install
 
 1. Pull the latest code, then run `npm install` and `npm run build`.
 2. Re-run [`supabase/schema.sql`](supabase/schema.sql). It adds any missing tables, columns and functions and leaves your data alone. Saving the access window length in Settings fails until the `access_window_minutes` column it adds exists.
-3. If you use the iPhone apps, re-run [`supabase/phone.sql`](supabase/phone.sql). Your secret and tables are kept.
+3. If you use the iPhone apps, re-run [`supabase/phone.sql`](supabase/phone.sql). Your secret and tables are kept. It only accepts Instagram and LinkedIn, so delete any Shortcuts automation for another app.
 4. Reload the extension on **every** device. A device on an older build doesn't hold back the phone minutes, so it would let websites use them.
 5. Check the daily limit in Settings. Out of 80 minutes, the 20 phone minutes are held back; if the limit is still 60, websites only get 40.
 6. Attempt counts for blocked people were removed. If your database still has the `attempts` table, you can drop it with `DROP TABLE IF EXISTS attempts;`. Nothing reads it any more.
@@ -318,7 +310,7 @@ src/
 │       ├── watch.ts      Fuzzy name matching (shared with the typing check)
 │       ├── gate.ts       The wait before a limit site opens
 │       ├── analytics.ts  Turns usage rows into days and weekly averages and totals
-│       ├── config.ts     Configuration, tracked-only sites, phone allowances
+│       ├── config.ts     Configuration, phone allowances
 │       └── defaults.ts   Starting blocks and settings
 └── assets/          Icons and the shared theme
 ```

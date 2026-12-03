@@ -2,13 +2,7 @@
   import { onMount } from 'svelte';
   import { dayKey } from '../../lib/utils/schedule';
   import { FOCUS_KEYS, emptyFocusDay, focusLeft } from '../../lib/utils/focus';
-  import {
-    EXTRA_SITES,
-    EXTRA_PREFIX,
-    PHONE_SITES,
-    PHONE_PREFIX,
-    PHONE_LIMIT_PREFIX
-  } from '../../lib/utils/config';
+  import { PHONE_LIMIT_PREFIX } from '../../lib/utils/config';
   import {
     fetchSiteUsageSince,
     fetchUsageSince,
@@ -49,7 +43,6 @@
     note: string;
     values: Record<string, number>;
     total: number;
-    totalAll: number; // with YouTube and WhatsApp
   }
 
   // Weeks run Sunday to Saturday.
@@ -65,13 +58,10 @@
   let data: UsageData = $state.raw({
     days: [],
     series: [],
-    extra: [],
-    firstData: -1,
     firstLimit: -1
   });
   let range = $state(4); // weeks shown in the chart
   let weekly = $state<'average' | 'total'>('average'); // what the weekly table shows
-  let withExtra = $state(false); // also show YouTube and WhatsApp, which don't count against the limit
   let hover: number | null = $state(null);
   let focusDays: Array<{ date: Date; d: FocusDay }> = $state([]); // lock-in history, newest first
   let focusRunning = $state(false);
@@ -149,17 +139,13 @@
       [...totalRows, ...limitOpen.map(({ day, seconds }) => ({ day, seconds }))],
       local.pendingSiteUsage || {},
       local.pendingUsage || {},
-      SLOTS,
-      [
-        ...EXTRA_SITES.map((site) => EXTRA_PREFIX + site),
-        ...PHONE_SITES.map((site) => PHONE_PREFIX + site)
-      ]
+      SLOTS
     );
     loading = false;
   }
 
   const days: UsageDay[] = $derived(data.days);
-  const firstData = $derived(data.firstData);
+  const firstLimit = $derived(data.firstLimit);
 
   // Colour follows the site: ranked once over everything loaded, not per view.
   const series: Series[] = $derived(
@@ -170,30 +156,15 @@
     }))
   );
 
-  // Tracked-only sites keep fixed colours and stack on top of the limit sites.
+  // Phone apps with a limit get readable names.
   const NAMES: Record<string, string> = {
-    [EXTRA_PREFIX + 'youtube.com']: 'YouTube',
-    [EXTRA_PREFIX + 'whatsapp.com']: 'WhatsApp',
-    [PHONE_PREFIX + 'youtube.com']: 'YouTube (phone)',
-    [PHONE_PREFIX + 'whatsapp.com']: 'WhatsApp (phone)',
     [PHONE_LIMIT_PREFIX + 'instagram.com']: 'Instagram (phone)',
     [PHONE_LIMIT_PREFIX + 'linkedin.com']: 'LinkedIn (phone)'
   };
   const label = (key: string): string => NAMES[key] || key;
-  // The phone columns belong to the same two apps, so the short label names each app once.
-  const extraLabel = $derived(
-    data.extra
-      .filter((key) => !key.startsWith(PHONE_PREFIX))
-      .map(label)
-      .join(' + ')
-  );
-  const extraSeries: Series[] = $derived(
-    data.extra.map((key, i) => ({ key, color: `var(--x${i + 1})` }))
-  );
-  const cols = $derived(withExtra ? [...series, ...extraSeries] : series);
 
-  const dayTotal = (d: UsageDay): number => (withExtra ? d.totalAll : d.total);
-  const dayVal = (d: UsageDay, k: string): number => d.values[k] || d.extra[k] || 0;
+  const dayTotal = (d: UsageDay): number => d.total;
+  const dayVal = (d: UsageDay, k: string): number => d.values[k] || 0;
 
   function weekRow(w: number, mode: 'average' | 'total' = 'average'): Row | null {
     const avg = (mode === 'total' ? weekTotal : weekAverage)(data, w);
@@ -208,9 +179,8 @@
     return {
       label: `${dateFmt(avg.first)} – ${dateFmt(addDays(avg.first, 6))}`,
       note,
-      values: { ...avg.values, ...avg.extra },
-      total: avg.total,
-      totalAll: avg.totalAll
+      values: avg.values,
+      total: avg.total
     };
   }
 
@@ -236,13 +206,12 @@
 
   const dayRows = $derived(
     shown
-      .filter((_, i) => (WEEKS - range) * 7 + i >= firstData)
+      .filter((_, i) => (WEEKS - range) * 7 + i >= firstLimit)
       .map((d): Row => ({
         label: dayFmt(d.date),
         note: '',
-        values: { ...d.values, ...d.extra },
-        total: d.total,
-        totalAll: d.totalAll
+        values: d.values,
+        total: d.total
       }))
       .reverse()
   );
@@ -271,7 +240,7 @@
       <thead>
         <tr>
           <th>{first}</th>
-          {#each cols as s (s.key)}
+          {#each series as s (s.key)}
             <th class="num"><span class="sw" style:background={s.color}></span>{label(s.key)}</th>
           {/each}
           <th class="num">Total</th>
@@ -284,10 +253,10 @@
               {r.label}
               {#if r.note}<span class="muted small"> · {r.note}</span>{/if}
             </td>
-            {#each cols as s (s.key)}
+            {#each series as s (s.key)}
               <td class="num">{fmt(r.values[s.key] || 0)}</td>
             {/each}
-            <td class="num total">{fmt(withExtra ? r.totalAll : r.total)}</td>
+            <td class="num total">{fmt(r.total)}</td>
           </tr>
         {/each}
       </tbody>
@@ -298,19 +267,8 @@
 {#snippet weekSum(r: Row | null)}
   {#if r}
     <span class="muted small sum">
-      {fmt(r.total)} in total{data.extra.length ? ` · ${fmt(r.totalAll)} with ${extraLabel}` : ''}
+      {fmt(r.total)} in total
     </span>
-  {/if}
-{/snippet}
-
-{#snippet figures(total: number, totalAll: number)}
-  {#if data.extra.length}
-    <div class="pair">
-      <div><b>{fmt(total)}</b><span class="muted small">Limit sites</span></div>
-      <div><b>{fmt(totalAll)}</b><span class="muted small">With {extraLabel}</span></div>
-    </div>
-  {:else}
-    <b>{fmt(total)}</b>
   {/if}
 {/snippet}
 
@@ -318,7 +276,6 @@
   <h1>Usage analytics</h1>
   <p class="lede">
     Time on your daily-limit sites, per site, for the last {WEEKS} weeks.
-    {#if data.extra.length}{extraLabel} time is recorded too and doesn't count against the limit.{/if}
     <a href="../options/index.html">Settings</a>
   </p>
 
@@ -335,7 +292,7 @@
 
   {#if loading}
     <p class="muted">Loading…</p>
-  {:else if firstData < 0}
+  {:else if firstLimit < 0}
     <div class="card">
       No time recorded yet. Per-site tracking starts from the day this page was added.
     </div>
@@ -343,19 +300,19 @@
     <div class="tiles">
       <div class="tile">
         <span class="muted small">Today</span>
-        {@render figures(days[days.length - 1].total, days[days.length - 1].totalAll)}
+        <b>{fmt(days[days.length - 1].total)}</b>
       </div>
       {#if thisWeek}
         <div class="tile">
           <span class="muted small">This week, average per day</span>
-          {@render figures(thisWeek.total, thisWeek.totalAll)}
+          <b>{fmt(thisWeek.total)}</b>
           {@render weekSum(thisWeekSum)}
         </div>
       {/if}
       {#if lastWeek}
         <div class="tile">
           <span class="muted small">Last week, average per day</span>
-          {@render figures(lastWeek.total, lastWeek.totalAll)}
+          <b>{fmt(lastWeek.total)}</b>
           {@render weekSum(lastWeekSum)}
         </div>
       {/if}
@@ -368,20 +325,6 @@
           <p class="muted">Each bar is one day, split by site.</p>
         </div>
         <div class="controls">
-          {#if data.extra.length}
-            <div class="ranges">
-              <button
-                class:on={!withExtra}
-                aria-pressed={!withExtra}
-                onclick={() => (withExtra = false)}>Limit sites only</button
-              >
-              <button
-                class:on={withExtra}
-                aria-pressed={withExtra}
-                onclick={() => (withExtra = true)}>With {extraLabel}</button
-              >
-            </div>
-          {/if}
           <div class="ranges">
             {#each [2, 4, 12] as w (w)}
               <button
@@ -398,7 +341,7 @@
       </div>
 
       <div class="legend">
-        {#each cols as s (s.key)}
+        {#each series as s (s.key)}
           <span><span class="sw" style:background={s.color}></span>{label(s.key)}</span>
         {/each}
       </div>
@@ -428,7 +371,7 @@
                 onfocus={() => (hover = i)}
                 onblur={() => (hover = null)}
               >
-                {#each cols as s (s.key)}
+                {#each series as s (s.key)}
                   {#if dayVal(d, s.key)}
                     <i
                       style:height="{(dayVal(d, s.key) / scale.top) * PLOT_H}px"
@@ -448,7 +391,7 @@
                 style:left="{pos * 100}%"
               >
                 <div class="top"><span>{dayFmt(d.date)}</span><span>{fmt(dayTotal(d))}</span></div>
-                {#each cols as s (s.key)}
+                {#each series as s (s.key)}
                   {#if dayVal(d, s.key)}
                     <div>
                       <span><span class="sw" style:background={s.color}></span>{label(s.key)}</span
@@ -487,9 +430,7 @@
       <p class="muted">
         {weekly === 'total'
           ? 'Total time in each week (Sunday to Saturday), per site.'
-          : 'Average time per day in each week (Sunday to Saturday), per site.'}{withExtra
-          ? ` Total includes ${extraLabel}.`
-          : ''}
+          : 'Average time per day in each week (Sunday to Saturday), per site.'}
       </p>
       {@render table('Week', weekRows)}
     </div>
@@ -555,10 +496,6 @@
     --s7: #6250d6;
     --s-other: #8a8a85;
     --s-unsplit: #c9c9c3;
-    --x1: #c8281e;
-    --x2: #0e9aa7;
-    --x3: #e88e86;
-    --x4: #7fcfd6;
   }
   @media (prefers-color-scheme: dark) {
     .wrap {
@@ -571,10 +508,6 @@
       --s7: #9085e9;
       --s-other: #7d7d78;
       --s-unsplit: #4a4a47;
-      --x1: #e5534b;
-      --x2: #2bb8c6;
-      --x3: #f2aaa5;
-      --x4: #9be0e7;
     }
   }
   .head {
@@ -586,13 +519,6 @@
   }
   .tiles {
     grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-  }
-  .pair {
-    display: flex;
-    gap: 22px;
-  }
-  .pair span {
-    display: block;
   }
   .sum {
     display: block;

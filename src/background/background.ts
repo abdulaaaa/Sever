@@ -4,7 +4,6 @@ import {
   decide,
   trackingFor,
   creditUsage,
-  countsWhileIdle,
   addOpenPhone,
   budgetSiteFor,
   isAllowed
@@ -363,9 +362,7 @@ async function activeTab(st: ExtensionState): Promise<{ id: number; url: string 
   if (!win || !win.focused) return null;
   const [tab] = await chrome.tabs.query({ active: true, windowId: win.id });
   if (!tab?.url || decide(tab.url, st)) return null;
-  // "audible" stays true for a tab muted in Chrome, so check that too.
-  const playing = !!tab.audible && !tab.mutedInfo?.muted;
-  if (idle !== 'active' && !countsWhileIdle(tab.url, playing, st)) return null;
+  if (idle !== 'active') return null;
   if (isAllowed(tab.url!, st.blocks)) return null;
   return { id: tab.id ?? -1, url: tab.url };
 }
@@ -459,8 +456,7 @@ async function getGates(): Promise<Gates> {
 const setGates = (gates: Gates): Promise<void> => chrome.storage.session.set({ gates });
 
 // Is time being taken off the daily limit right now? Not inside a window: that time is held already.
-const countingNow = (t?: TrackingState | null): boolean =>
-  !!t && !t.focusVideo && !t.extra && !t.window;
+const countingNow = (t?: TrackingState | null): boolean => !!t && !t.focusVideo && !t.window;
 
 // ---------- lock-in mode ----------
 const ICON = chrome.runtime.getURL('src/assets/icons/128.png');
@@ -783,6 +779,30 @@ async function refresh({ doSync = true, doSweep = true }: RefreshOptions = {}): 
   await updateBadge(st, countingNow(tracking));
 }
 
+// Time from sites that are no longer tracked: older versions left some unsynced in storage
+// and possibly a running record in the session. Remove both before anything counts or syncs.
+async function dropExtraPending(): Promise<void> {
+  const { pendingSiteUsage } = (await chrome.storage.local.get('pendingSiteUsage')) as {
+    pendingSiteUsage?: PendingSiteUsage;
+  };
+  if (pendingSiteUsage) {
+    let changed = false;
+    for (const day of Object.keys(pendingSiteUsage)) {
+      for (const site of Object.keys(pendingSiteUsage[day])) {
+        if (site.startsWith('extra:')) {
+          delete pendingSiteUsage[day][site];
+          changed = true;
+        }
+      }
+    }
+    if (changed) await chrome.storage.local.set({ pendingSiteUsage });
+  }
+  const { tracking } = (await chrome.storage.session.get('tracking')) as {
+    tracking?: (TrackingState & { extra?: boolean }) | null;
+  };
+  if (tracking?.extra) await chrome.storage.session.set({ tracking: null });
+}
+
 // ---------- events ----------
 async function ensureAlarm(): Promise<void> {
   if (!(await chrome.alarms.get('tick'))) {
@@ -796,6 +816,7 @@ chrome.runtime.onInstalled.addListener(() => {
   serial(async () => {
     // Attempt counts were removed; clear what older versions left behind.
     await chrome.storage.local.remove(['pendingAttempts', 'attemptsCache', 'visits']);
+    await dropExtraPending();
     await ensureAlarm();
     await focusTickSafe();
     await refresh();
@@ -834,6 +855,7 @@ chrome.alarms.onAlarm.addListener((a) => {
 
 // Initial run
 serial(async () => {
+  await dropExtraPending();
   await ensureAlarm();
   await focusTickSafe();
   await refresh({ doSync: false, doSweep: false });
@@ -867,9 +889,7 @@ chrome.tabs.onUpdated.addListener((tabId, info) => {
         await setGates(gateReset(gates, tabId));
     });
   }
-  // Sound starting or stopping decides whether a video counts while you're idle.
-  if (info.url || info.status === 'complete' || info.audible !== undefined || info.mutedInfo)
-    retrack();
+  if (info.url || info.status === 'complete') retrack();
 });
 chrome.windows.onFocusChanged.addListener(retrack);
 chrome.idle.onStateChanged.addListener(retrack);

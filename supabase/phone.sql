@@ -20,9 +20,8 @@ ALTER TABLE phone_open ENABLE ROW LEVEL SECURITY;
 -- Called by the iPhone when an app is opened or closed. A close is paired with
 -- the open before it and the seconds between them are added to site_usage.
 -- Instagram and LinkedIn are stored under "phone:<site>" and also added to the
--- usage table, so they count against the daily limit. YouTube and WhatsApp are
--- stored under "extra:phone:<site>" and never touch usage, so they are tracked
--- only. Returns the seconds added.
+-- usage table, so they count against the daily limit. Any other app is refused.
+-- Returns the seconds added.
 CREATE OR REPLACE FUNCTION phone_event(p_secret TEXT, p_app TEXT, p_event TEXT, p_time TEXT)
 RETURNS INTEGER AS $$
 DECLARE
@@ -43,8 +42,6 @@ BEGIN
   v_site := CASE v_app
     WHEN 'instagram' THEN 'phone:instagram.com'
     WHEN 'linkedin' THEN 'phone:linkedin.com'
-    WHEN 'youtube' THEN 'extra:phone:youtube.com'
-    WHEN 'whatsapp' THEN 'extra:phone:whatsapp.com'
   END;
   IF v_site IS NULL THEN
     RAISE EXCEPTION 'unknown app';
@@ -96,12 +93,10 @@ RETURNS TABLE (day DATE, site TEXT, seconds INTEGER) AS $$
     CASE o.app
       WHEN 'instagram' THEN 'phone:instagram.com'
       WHEN 'linkedin' THEN 'phone:linkedin.com'
-      WHEN 'youtube' THEN 'extra:phone:youtube.com'
-      WHEN 'whatsapp' THEN 'extra:phone:whatsapp.com'
     END,
     least(greatest(floor(extract(epoch FROM now() - o.opened_at)), 0), 7200)::integer
   FROM public.phone_open o
-  WHERE o.user_id = auth.uid();
+  WHERE o.user_id = auth.uid() AND o.app IN ('instagram', 'linkedin');
 $$ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '';
 
 REVOKE EXECUTE ON FUNCTION phone_open_seconds() FROM PUBLIC, anon;

@@ -819,4 +819,47 @@ describe('access windows', () => {
       (c.chrome.storage.local.data.windows as Record<string, unknown>)['news.example.com']
     ).toBeUndefined();
   });
+
+  it('sends no old tracked-only time to the server, only the sites that are still tracked', async () => {
+    f.server.seed();
+    Object.assign(f.server.settings[0], { budget_sites: ['news.example.com'] });
+    c.chrome.storage.local.data.pendingSiteUsage = {
+      '2026-12-02': { 'extra:a.example': 300, 'news.example.com': 60 }
+    };
+    await reloadExtension(c);
+    expect(f.server.siteUsage['news.example.com']).toBe(60);
+    expect(Object.keys(f.server.siteUsage).filter((k) => k.startsWith('extra:'))).toEqual([]);
+    expect(JSON.stringify(c.chrome.storage.local.data.pendingSiteUsage ?? {})).not.toContain(
+      'extra:'
+    );
+  });
+
+  it('drops a stored session record of old tracked-only time without counting it', async () => {
+    f.server.seed();
+    Object.assign(f.server.settings[0], { budget_sites: ['news.example.com'] });
+    c.chrome.storage.session.data.tracking = {
+      since: NOON - 2 * MIN,
+      site: 'a.example',
+      extra: true
+    };
+    await reloadExtension(c);
+    const pending = (c.chrome.storage.local.data.pendingUsage ?? {}) as Record<string, number>;
+    expect(Object.values(pending).reduce((a, b) => a + b, 0)).toBe(0);
+    expect(f.server.siteUsage).toEqual({});
+    expect(f.server.usage).toBe(0);
+    expect(c.chrome.storage.session.data.tracking).not.toMatchObject({ extra: true });
+  });
+
+  it('records nothing for an idle tab, even an open limit site playing sound', async () => {
+    await boot();
+    await open(NEWS, 7); // a window is running, so the site would count if it were in front
+    const ch = c.chrome as unknown as Record<string, Record<string, unknown>>;
+    ch.idle.queryState = async () => 'idle';
+    active = { id: 7, url: NEWS, audible: true } as never;
+    c.activated.forEach((fn) => fn());
+    await send({ type: 'getTimeLeft' }); // the switch is handled before the clock moves on
+    await step(MIN);
+    await step(MIN);
+    expect(f.server.siteUsage['news.example.com'] ?? 0).toBe(0);
+  });
 });
