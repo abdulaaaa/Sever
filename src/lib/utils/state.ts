@@ -100,7 +100,7 @@ export async function loadState(): Promise<ExtensionState> {
   const usage = limitUsage(today?.seconds || 0, pending, today?.phone || {});
   const { web, phone, held } = usage;
   const windows = cleanWindows(s.windows);
-  const reserved = windowHold(windows, Date.now());
+  const reserved = windowHold(windows);
   const used = usage.used + reserved;
   const limit = settings.daily_limit_minutes * 60;
 

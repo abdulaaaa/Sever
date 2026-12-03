@@ -78,13 +78,13 @@ describe('active windows', () => {
   });
 
   it('holds the whole window back, less the time used in it', () => {
-    expect(windowHold(w, NOON)).toBe(300);
-    expect(windowHold(windowCredit(w, LI, 180), NOON + 3 * MIN)).toBe(120);
+    expect(windowHold(w)).toBe(300);
+    expect(windowHold(windowCredit(w, LI, 180))).toBe(120);
   });
 
   it('holds each site separately, even when windows overlap', () => {
     const both = windowOpen(w, IG, NOON + MIN, 3600, S);
-    expect(windowHold(both, NOON + MIN)).toBe(600);
+    expect(windowHold(both)).toBe(600);
   });
 
   it('never counts more used time than the window has', () => {
@@ -92,8 +92,9 @@ describe('active windows', () => {
     expect(windowCredit(w, IG, 60)).toBe(w);
   });
 
-  it('holds nothing once a window has ended', () => {
-    expect(windowHold(w, NOON + 5 * MIN)).toBe(0);
+  it('keeps holding an ended window until its unused time is charged', () => {
+    expect(windowHold(w)).toBe(300);
+    expect(windowHold(windowExpire(w, NOON + 5 * MIN).windows)).toBe(0);
   });
 });
 

@@ -35,6 +35,7 @@ function fakeServer() {
     beforeWrite: null as null | (() => void),
     afterAddUsage: null as null | (() => void),
     usage: 0, // today's seconds in the usage table
+    siteUsage: {} as Record<string, number>, // seconds per site key in site_usage, any day
     seed(): void {
       server.blocks.push(
         ...DEFAULT_BLOCKS.map((b) => ({ ...b, id: crypto.randomUUID(), user_id: USER_ID }))
@@ -85,6 +86,11 @@ function fakeServer() {
       server.afterAddUsage?.();
       server.afterAddUsage = null;
       return reply(200, server.usage);
+    }
+    if (table === 'rpc/add_site_usage' && asUser) {
+      const { p_site, p_seconds } = (await req.json()) as { p_site: string; p_seconds: number };
+      server.siteUsage[p_site] = (server.siteUsage[p_site] || 0) + p_seconds;
+      return reply(200, null);
     }
     if (table === 'rpc/phone_open_seconds') return reply(200, []);
     if (table === 'usage' && req.method === 'GET') {
@@ -151,6 +157,8 @@ function fakeChrome() {
   const messages: Array<(msg: unknown, sender: unknown, reply: (r: unknown) => void) => unknown> =
     [];
   const noopEvent = { addListener: () => {} };
+  const alarmFns: Array<(a: { name: string }) => void> = [];
+  const activated: Array<() => void> = [];
 
   const chrome = {
     storage: {
@@ -167,7 +175,7 @@ function fakeChrome() {
       get: async () => ({ name: 'tick' }),
       create: async () => {},
       clear: async () => {},
-      onAlarm: noopEvent
+      onAlarm: { addListener: (f: (a: { name: string }) => void) => alarmFns.push(f) }
     },
     idle: {
       setDetectionInterval: () => {},
@@ -177,7 +185,7 @@ function fakeChrome() {
     tabs: {
       query: async () => [],
       update: async () => {},
-      onActivated: noopEvent,
+      onActivated: { addListener: (f: () => void) => activated.push(f) },
       onUpdated: noopEvent,
       onRemoved: noopEvent
     },
@@ -196,7 +204,7 @@ function fakeChrome() {
     }
   };
 
-  return { chrome, installed, startup, messages };
+  return { chrome, installed, startup, messages, alarmFns, activated };
 }
 
 // A new service worker: everything held in memory is gone, chrome.storage and the database stay.
@@ -204,6 +212,8 @@ async function bootWorker(c: ReturnType<typeof fakeChrome>): Promise<void> {
   c.installed.length = 0;
   c.startup.length = 0;
   c.messages.length = 0;
+  c.alarmFns.length = 0;
+  c.activated.length = 0;
   vi.resetModules();
   await import('./background');
 }
@@ -475,12 +485,15 @@ describe('messages to the worker', () => {
     }
   });
 
-  it('shows the countdown only on an open budget site', async () => {
+  it('shows the countdown only on a budget site whose window is running', async () => {
     await boot();
     const show = async (url: string) =>
       ((await send({ type: 'shouldShowCountdown' }, script(url))) as { show: boolean }).show;
 
-    expect(await show(BUDGET)).toBe(true);
+    expect(await show(BUDGET)).toBe(false); // not opened yet
+    await send({ type: 'gateStart' }, script(BUDGET));
+    await send({ type: 'gatePass' }, script(BUDGET));
+    expect(await show(BUDGET)).toBe(true); // its access window is running
     expect(await show('https://news.example.com/ok/page')).toBe(false); // allowed page
     expect(await show('https://x.com/settings/content_you_see')).toBe(false); // blocked page
     expect(await show('https://other.example.org/')).toBe(false); // not a budget site
@@ -577,5 +590,233 @@ describe('minimize YouTube', () => {
   it('leaves YouTube alone outside it', async () => {
     expect(ytRule(await rulesAt(15))).toBeUndefined();
     expect(c.chrome.storage.local.data.ytMinimize).toBe(false);
+  });
+});
+
+describe('access windows', () => {
+  let c: ReturnType<typeof fakeChrome>;
+  let f: ReturnType<typeof fakeServer>;
+  const NOON = new Date(2026, 11, 2, 12, 0, 0).getTime();
+  const MIN = 60_000;
+  const NEWS = 'https://news.example.com/feed';
+  const CHAT = 'https://chat.example.com/inbox';
+  const OTHER = 'https://other.example.org/';
+  let active: { id: number; url: string } | null = null; // the tab in front
+  let tabs: Array<{ id: number; url: string }> = []; // every open tab
+  let redirected: Array<{ id: number; url: string }> = [];
+  let rules: Array<{ action: { type: string }; condition: { requestDomains?: string[] } }> = [];
+  let alarms: Array<{ name: string; when?: number }> = [];
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOON);
+    c = fakeChrome();
+    f = fakeServer();
+    active = null;
+    tabs = [];
+    redirected = [];
+    rules = [];
+    alarms = [];
+    const ch = c.chrome as unknown as Record<string, Record<string, unknown>>;
+    ch.windows.getLastFocused = async () => ({ id: 1, focused: true });
+    ch.tabs.query = async (q: { active?: boolean }) => (q.active ? (active ? [active] : []) : tabs);
+    ch.tabs.update = async (id: number, p: { url: string }) => {
+      redirected.push({ id, url: p.url });
+    };
+    ch.declarativeNetRequest.updateDynamicRules = async (u: { addRules?: typeof rules }) => {
+      rules = u.addRules || [];
+    };
+    ch.alarms.create = async (name: string, info: { when?: number }) => {
+      alarms.push({ name, when: info?.when });
+    };
+    vi.stubGlobal('chrome', c.chrome);
+    vi.stubGlobal('fetch', vi.fn(f.handler));
+    vi.stubGlobal('WebSocket', class {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const script = (url: string, id: number) => ({ tab: { id, url }, url });
+  const send = (msg: object, sender: object = {}): Promise<unknown> =>
+    new Promise((resolve) => {
+      const keep = c.messages[0](msg, sender, resolve);
+      if (!keep) resolve(undefined);
+    });
+  const gate = (type: string, url: string, id: number) =>
+    send({ type }, script(url, id)) as Promise<{
+      gated: boolean;
+      endsAt?: number;
+      windowMinutes?: number;
+      waitMs?: number | null;
+    }>;
+  const left = async (): Promise<number> =>
+    ((await send({ type: 'getTimeLeft' })) as { remaining: number }).remaining;
+  const show = (url: string, id: number) => {
+    active = { id, url };
+    if (!tabs.some((t) => t.id === id)) tabs.push({ id, url });
+  };
+  // Opens a site's window from a tab: Open, then the end of a wait of 0 seconds.
+  async function open(url: string, id: number) {
+    show(url, id);
+    await gate('gateStart', url, id);
+    return gate('gatePass', url, id);
+  }
+  // Moves the clock on and lets the worker count, sync and check, as the minute alarm does.
+  async function step(ms: number): Promise<void> {
+    vi.setSystemTime(Date.now() + ms);
+    await send({ type: 'checkNow' });
+  }
+
+  async function boot(settings: Record<string, unknown> = {}): Promise<void> {
+    f.server.seed();
+    Object.assign(f.server.settings[0], {
+      budget_sites: ['news.example.com', 'chat.example.com'],
+      open_delay_seconds: 0,
+      ...settings
+    });
+    await reloadExtension(c);
+  }
+
+  it('charges the whole window when the site opens, and records only the time spent', async () => {
+    await boot();
+    show(NEWS, 7);
+    expect(await gate('gateStatus', NEWS, 7)).toMatchObject({ gated: true, windowMinutes: 5 });
+    const before = await left();
+
+    expect(await open(NEWS, 7)).toEqual({ gated: false, endsAt: NOON + 5 * MIN });
+    expect(before - (await left())).toBeCloseTo(300, 0);
+
+    for (let i = 0; i < 3; i++) await step(MIN); // 3 minutes on the site
+    expect(f.server.siteUsage['news.example.com']).toBe(180);
+    expect(before - (await left())).toBeCloseTo(300, 0); // the time spent came out of the hold
+
+    // Away for the last 2 minutes: nothing more is recorded, and coming back needs no Open.
+    show(OTHER, 8);
+    c.activated.forEach((fn) => fn());
+    await send({ type: 'getTimeLeft' }); // the switch is handled before the clock moves on
+    await step(MIN);
+    await step(MIN - 1000);
+    expect(f.server.siteUsage['news.example.com']).toBe(180);
+    expect(await gate('gateStatus', NEWS, 7)).toEqual({ gated: false, endsAt: NOON + 5 * MIN });
+
+    // The window ends: the unused 2 minutes are charged, and the site needs Open again.
+    await step(2000);
+    expect(f.server.siteUsage['news.example.com']).toBe(180);
+    expect(f.server.siteUsage['unused:news.example.com']).toBe(120);
+    expect(f.server.usage).toBe(300);
+    expect(before - (await left())).toBeCloseTo(300, 0);
+    expect(await gate('gateStatus', NEWS, 7)).toMatchObject({ gated: true });
+    expect(c.chrome.storage.local.data.windows).toEqual({});
+  });
+
+  it('keeps every tab of the site open and counting while its window runs', async () => {
+    await boot();
+    await open(NEWS, 7);
+    show(NEWS, 9);
+    c.activated.forEach((fn) => fn());
+    await send({ type: 'getTimeLeft' });
+    expect(await gate('gateStatus', NEWS, 9)).toEqual({ gated: false, endsAt: NOON + 5 * MIN });
+    await step(MIN);
+    expect(f.server.siteUsage['news.example.com']).toBe(60);
+  });
+
+  it('charges each site its own window, even when they overlap', async () => {
+    await boot();
+    const before = await left();
+    await open(NEWS, 7);
+    await open(CHAT, 8);
+    expect(before - (await left())).toBeCloseTo(600, 0);
+  });
+
+  it('charges nothing when the wait is cancelled', async () => {
+    await boot({ open_delay_seconds: 30 });
+    show(NEWS, 7);
+    const before = await left();
+    await gate('gateStart', NEWS, 7);
+    vi.setSystemTime(NOON + 10_000);
+    expect(await gate('gateReset', NEWS, 7)).toMatchObject({ gated: true });
+    vi.setSystemTime(NOON + 40_000);
+    expect(await gate('gatePass', NEWS, 7)).toMatchObject({ gated: true });
+    expect(await left()).toBeCloseTo(before, 0);
+    expect(c.chrome.storage.local.data.windows ?? {}).toEqual({});
+  });
+
+  it('keeps a window that uses up the last of the limit open and counted until it ends', async () => {
+    // 23 minutes, less the 20 held back for the phone apps, leaves 3.
+    await boot({ daily_limit_minutes: 23 });
+    expect(await open(NEWS, 7)).toEqual({ gated: false, endsAt: NOON + 3 * MIN });
+    expect(await left()).toBe(0);
+
+    await step(MIN);
+    expect(f.server.siteUsage['news.example.com']).toBe(60);
+    expect(redirected.filter((r) => r.id === 7)).toEqual([]);
+    const budget = rules.find((r) => r.condition.requestDomains?.includes('chat.example.com'));
+    expect(budget?.condition.requestDomains).not.toContain('news.example.com');
+
+    await step(MIN);
+    await step(MIN);
+    expect(f.server.siteUsage['news.example.com']).toBe(180);
+    expect(f.server.siteUsage['unused:news.example.com']).toBeUndefined(); // used to the end
+    expect(redirected.some((r) => r.id === 7 && r.url.includes('budget=1'))).toBe(true);
+    const after = rules.find((r) => r.condition.requestDomains?.includes('chat.example.com'));
+    expect(after?.condition.requestDomains).toContain('news.example.com');
+  });
+
+  it('charges an ended window that was not yet charged before opening the site again', async () => {
+    await boot();
+    await open(NEWS, 7);
+    vi.setSystemTime(NOON + 6 * MIN); // the window ended and no tick or alarm has run since
+    expect(await open(NEWS, 7)).toEqual({ gated: false, endsAt: NOON + 11 * MIN });
+    await send({ type: 'sync' });
+    expect(f.server.siteUsage['unused:news.example.com']).toBe(300);
+  });
+
+  it('uses the length from Settings for new windows only', async () => {
+    await boot({ access_window_minutes: 10 });
+    expect(await open(NEWS, 7)).toEqual({ gated: false, endsAt: NOON + 10 * MIN });
+    f.server.settings[0].access_window_minutes = 2;
+    await send({ type: 'sync' });
+    expect(await gate('gateStatus', NEWS, 7)).toEqual({ gated: false, endsAt: NOON + 10 * MIN });
+    expect(await open(CHAT, 8)).toEqual({ gated: false, endsAt: NOON + 2 * MIN });
+  });
+
+  it('charges a window that ended while Chrome was closed when Chrome starts', async () => {
+    f.server.seed();
+    Object.assign(f.server.settings[0], { budget_sites: ['news.example.com'] });
+    c.chrome.storage.local.data.windows = {
+      'news.example.com': {
+        day: '2026-12-02',
+        start: NOON - 10 * MIN,
+        end: NOON - 5 * MIN,
+        secs: 300,
+        used: 100
+      }
+    };
+    await startBrowser(c);
+    expect(f.server.siteUsage['unused:news.example.com']).toBe(200);
+    expect(c.chrome.storage.local.data.windows).toEqual({});
+  });
+
+  it('sets an alarm for the next window to end, and moves it on when that one ends', async () => {
+    await boot();
+    await open(NEWS, 7);
+    vi.setSystemTime(NOON + 2 * MIN);
+    await open(CHAT, 8);
+    const ends = () => alarms.filter((a) => a.name === 'window').map((a) => a.when);
+    expect(ends().at(-1)).toBe(NOON + 5 * MIN);
+
+    vi.setSystemTime(NOON + 5 * MIN);
+    c.alarmFns.forEach((fn) => fn({ name: 'window' }));
+    await send({ type: 'getTimeLeft' });
+    expect(ends().at(-1)).toBe(NOON + 7 * MIN);
+    expect(f.server.siteUsage['unused:news.example.com'] ?? 0).toBe(0); // still pending
+    expect(
+      (c.chrome.storage.local.data.windows as Record<string, unknown>)['news.example.com']
+    ).toBeUndefined();
   });
 });

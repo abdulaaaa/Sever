@@ -59,10 +59,12 @@ export function windowOpen(
   return { ...windows, [site]: w };
 }
 
-// Seconds held back from the daily limit: what is left of every running window.
-export function windowHold(windows: Windows, now: number): number {
+// Seconds held back from the daily limit: what is left of every stored window. A window that
+// has ended stays held until windowExpire charges its unused time, so nothing is handed back
+// in between.
+export function windowHold(windows: Windows): number {
   let held = 0;
-  for (const w of Object.values(windows)) if (now < w.end) held += Math.max(0, w.secs - w.used);
+  for (const w of Object.values(windows)) held += Math.max(0, w.secs - w.used);
   return held;
 }
 
