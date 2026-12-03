@@ -112,6 +112,59 @@ export function planSave(
   return { now, queue };
 }
 
+// The part of a settings patch that can be saved now: the queued parts are taken back out, so
+// a removed site, term or lock-in site stays until its change applies. Anything else in the
+// patch (additions, tightening changes) goes through.
+export function splitPatch(
+  patch: Partial<Settings>,
+  queued: ChangeOp[],
+  settings: Settings
+): Partial<Settings> {
+  const save: Partial<Settings> = { ...patch };
+  const held = (kind: ChangeOp['op']) => queued.filter((o) => o.op === kind);
+  const scalar: [ChangeOp['op'], keyof Settings][] = [
+    ['set_limit', 'daily_limit_minutes'],
+    ['set_delay', 'open_delay_seconds'],
+    ['set_window', 'access_window_minutes'],
+    ['unlock_schedule', 'settings_unlock_schedule'],
+    ['yt_schedule', 'yt_minimize_schedule'],
+    ['time_zone', 'time_zone']
+  ];
+  for (const [kind, key] of scalar) if (held(kind).length) delete save[key];
+  const sites = held('budget_remove').flatMap((o) => (o.op === 'budget_remove' ? [o.site] : []));
+  if (patch.budget_sites && sites.length)
+    save.budget_sites = [
+      ...patch.budget_sites,
+      ...sites.filter((s) => settings.budget_sites.includes(s))
+    ];
+  const terms = held('term_remove');
+  if (patch.person_terms && terms.length) {
+    const next: Record<string, string[]> = {};
+    for (const [person, list] of Object.entries(patch.person_terms)) next[person] = [...list];
+    for (const o of terms) if (o.op === 'term_remove') (next[o.person] ??= []).push(o.term);
+    save.person_terms = next;
+  }
+  const focus = held('focus_site_remove').flatMap((o) =>
+    o.op === 'focus_site_remove' ? [o.site] : []
+  );
+  if (patch.focus_config && focus.length)
+    save.focus_config = {
+      ...patch.focus_config,
+      sites: [...(patch.focus_config.sites ?? []), ...focus]
+    };
+  return save;
+}
+
+// "applies in 23 h 10 min" for the Pending changes card.
+export function timeLeft(applyAfter: string, now: number = Date.now()): string {
+  const ms = Date.parse(applyAfter) - now;
+  if (!(ms > 0)) return 'applies shortly';
+  const mins = Math.ceil(ms / 60000);
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return 'applies in ' + [h ? `${h} h` : '', m ? `${m} min` : ''].filter(Boolean).join(' ');
+}
+
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 // A short plain-English line for the Pending changes card. Queued changes are loosening, so

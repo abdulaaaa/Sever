@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changeLabel, isLoosening, opsFor, planSave } from './queue';
+import { changeLabel, isLoosening, opsFor, planSave, splitPatch, timeLeft } from './queue';
 import type { Block, ChangeOp, Schedule, Settings } from '../types';
 
 const sched: Schedule = { start: '09:00', end: '17:00', days: [1, 2, 3, 4, 5] };
@@ -210,5 +210,58 @@ describe('changeLabel', () => {
       { op: 'block_update', id: 'zzz', updates: { target: 'q.com' } }
     ];
     for (const op of ops) expect(changeLabel(op, blocks).length).toBeGreaterThan(5);
+  });
+});
+
+describe('splitPatch', () => {
+  const split = (patch: Partial<Settings>, s: Settings = locked) => {
+    const { queue } = planSave(opsFor(patch, s), s, blocks, true);
+    return { queue, save: splitPatch(patch, queue, s) };
+  };
+  it('keeps a removed site until it applies, and saves the added one now', () => {
+    const { queue, save } = split({ budget_sites: ['x.com', 'new.com'] });
+    expect(queue).toEqual([{ op: 'budget_remove', site: 'reddit.com' }]);
+    expect(save).toEqual({ budget_sites: ['x.com', 'new.com', 'reddit.com'] });
+  });
+  it('drops a queued scalar and keeps a tightening one', () => {
+    expect(split({ daily_limit_minutes: 90, open_delay_seconds: 60 }).save).toEqual({
+      open_delay_seconds: 60
+    });
+  });
+  it('drops a queued schedule change', () => {
+    expect(split({ settings_unlock_schedule: null }).save).toEqual({});
+  });
+  it('puts queued terms and focus sites back', () => {
+    const s = {
+      ...locked,
+      person_terms: { Sam: ['a', 'b'] },
+      focus_config: { sites: ['bbc.co.uk'] }
+    };
+    const { save } = split(
+      { person_terms: { Sam: ['a', 'c'] }, focus_config: { sites: [], minutes: 5 } },
+      s
+    );
+    expect(save).toEqual({
+      person_terms: { Sam: ['a', 'c', 'b'] },
+      focus_config: { sites: ['bbc.co.uk'], minutes: 5 }
+    });
+  });
+  it('leaves the patch alone when nothing is queued', () => {
+    const patch = { budget_sites: ['x.com'] };
+    expect(splitPatch(patch, [], locked)).toEqual(patch);
+  });
+});
+
+describe('timeLeft', () => {
+  const now = Date.parse('2026-01-01T00:00:00Z');
+  const at = (ms: number) => new Date(now + ms).toISOString();
+  it('formats hours and minutes', () => {
+    expect(timeLeft(at(23 * 3600e3 + 10 * 60e3), now)).toBe('applies in 23 h 10 min');
+    expect(timeLeft(at(45 * 60e3), now)).toBe('applies in 45 min');
+    expect(timeLeft(at(2 * 3600e3), now)).toBe('applies in 2 h');
+  });
+  it('says shortly when due', () => {
+    expect(timeLeft(at(-1000), now)).toBe('applies shortly');
+    expect(timeLeft('nonsense', now)).toBe('applies shortly');
   });
 });
