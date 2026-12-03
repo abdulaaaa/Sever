@@ -41,3 +41,6 @@ AGENTS.md
 .claude/*
 !.claude/settings.json
 !.claude/hooks/
+
+# Requests to loosen Sever, waiting out their 24 hours (see AGENTS.md)
+.loosen-requests
