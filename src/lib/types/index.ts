@@ -27,6 +27,7 @@ export interface Settings {
   focus_config?: Partial<FocusConfig>; // Lock-in mode settings
   open_delay_seconds?: number; // wait before a daily-limit site opens (unset = 30, 0 = no wait)
   yt_minimize_schedule?: Schedule | null; // when YouTube is cut down as in lock-in mode (null = never)
+  access_window_minutes?: number; // how long a daily-limit site stays open after Open (unset = 5)
 }
 
 // Supabase session
@@ -153,6 +154,28 @@ export interface TrackingState {
   site?: string; // budget site or tracked-only site being counted
   extra?: boolean; // tracked-only site: recorded per site, not counted against the limit
   focusVideo?: boolean; // YouTube during a lock-in session: logged, not counted against the limit
+}
+
+// A daily-limit site unlocked after its open wait. The whole window comes off the daily limit
+// when it opens; `used` is the part actually spent on the site, which is counted as usual.
+export interface AccessWindow {
+  day: string; // the day it opened, which it is charged to (it never runs past midnight)
+  start: number; // ms
+  end: number; // ms
+  secs: number; // length in seconds, fixed when it opens
+  used: number; // seconds spent on the site in it so far
+}
+
+// Keyed by budget site. Kept in chrome.storage.local, so a window outlives the browser.
+export type Windows = Record<string, AccessWindow>;
+
+// The worker's answer to the open-wait cover on a daily-limit page
+export interface GateReply {
+  gated: boolean; // show the cover
+  delay?: number; // the open wait in seconds
+  waitMs?: number | null; // time left on a wait already running
+  endsAt?: number; // when the site's window ends (ms), while it is open
+  windowMinutes?: number; // the window length Open gives, for the cover's text
 }
 
 // Warning state for notifications
