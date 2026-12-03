@@ -28,6 +28,32 @@ export interface Settings {
   open_delay_seconds?: number; // wait before a daily-limit site opens (unset = 30, 0 = no wait)
   yt_minimize_schedule?: Schedule | null; // when YouTube is cut down as in lock-in mode (null = never)
   access_window_minutes?: number; // how long a daily-limit site stays open after Open (unset = 5)
+  time_zone?: string | null; // the browser's time zone, so the database knows the unlock window's local time
+}
+
+// A small, explicit change to settings or blocks. These are what the 24-hour queue holds, and
+// the SQL in supabase/queue.sql parses the same JSON, so the names and fields must not drift.
+export type ChangeOp =
+  | { op: 'set_limit'; minutes: number }
+  | { op: 'set_delay'; seconds: number }
+  | { op: 'set_window'; minutes: number }
+  | { op: 'budget_remove'; site: string }
+  | { op: 'term_remove'; person: string; term: string }
+  | { op: 'focus_site_remove'; site: string }
+  | { op: 'unlock_schedule'; schedule: Schedule | null }
+  | { op: 'yt_schedule'; schedule: Schedule | null }
+  | { op: 'time_zone'; tz: string | null }
+  | { op: 'blocks_delete'; ids: string[] }
+  | { op: 'allow_add'; target: string }
+  | { op: 'block_update'; id: string; updates: Partial<Omit<Block, 'id'>> };
+
+// A loosening change waiting out its 24 hours
+export interface PendingChange {
+  id: string;
+  change: ChangeOp;
+  label: string;
+  created_at: string;
+  apply_after: string;
 }
 
 // Supabase session
