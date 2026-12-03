@@ -6,79 +6,53 @@ import type { SiteUsageRow, UsageDayRow } from '../types';
 // Monday 28 September to Wednesday 7 October 2026: one full week and three days.
 const START = new Date(2026, 8, 28);
 const TODAY = new Date(2026, 9, 7);
-const EXTRA = ['extra:youtube.com', 'extra:whatsapp.com'];
 
 const SITE_ROWS: SiteUsageRow[] = [
-  { day: '2026-09-30', site: 'reddit.com', seconds: 600 },
-  { day: '2026-09-30', site: 'extra:youtube.com', seconds: 1200 },
-  { day: '2026-10-06', site: 'extra:youtube.com', seconds: 900 }
+  { day: '2026-09-30', site: 'linkedin.com', seconds: 120 },
+  { day: '2026-09-30', site: 'extra:a.example', seconds: 540 },
+  { day: '2026-09-30', site: 'extra:phone:b.example', seconds: 200 },
+  { day: '2026-10-06', site: 'extra:a.example', seconds: 900 }
 ];
-const TOTAL_ROWS: UsageDayRow[] = [{ day: '2026-09-30', seconds: 600 }];
-const PENDING_SITE = { '2026-09-30': { 'extra:whatsapp.com': 300, 'extra:youtube.com': 60 } };
+const TOTAL_ROWS: UsageDayRow[] = [{ day: '2026-09-30', seconds: 120 }];
+const PENDING_SITE = {
+  '2026-09-30': { 'extra:a.example': 60, 'extra:phone:a.example': 300 }
+};
 
-const build = (extra?: string[]) =>
-  buildUsage(START, TODAY, SITE_ROWS, TOTAL_ROWS, PENDING_SITE, {}, 7, extra);
+const build = () => buildUsage(START, TODAY, SITE_ROWS, TOTAL_ROWS, PENDING_SITE, {}, 7);
+
+const noExtra = (data: ReturnType<typeof build>): void => {
+  expect(data.series.some((k) => k.startsWith('extra:'))).toBe(false);
+  for (const d of data.days)
+    expect(Object.keys(d.values).some((k) => k.startsWith('extra:'))).toBe(false);
+};
 
 describe('buildUsage', () => {
   it('makes one entry per day from the start to today', () => {
-    const { days } = build(EXTRA);
+    const { days } = build();
     expect(days).toHaveLength(10);
     expect(days[0].key).toBe('2026-09-28');
     expect(days[9].key).toBe('2026-10-07');
   });
 
-  it('keeps tracked-only sites out of the series and the limit total', () => {
-    const data = build(EXTRA);
+  it('ignores old extra: keys from server rows and pending usage', () => {
+    const data = build();
     const day = data.days[2];
-    expect(data.series).toEqual(['reddit.com']);
-    expect(data.extra).toEqual(EXTRA);
-    expect(day.values).toEqual({ 'reddit.com': 600 });
-    expect(day.total).toBe(600);
+    expect(data.series).toEqual(['linkedin.com']);
+    expect(day.values).toEqual({ 'linkedin.com': 120 });
+    expect(day.total).toBe(120);
+    noExtra(data);
   });
 
-  it('adds server rows and unsynced time for tracked-only sites', () => {
-    const day = build(EXTRA).days[2];
-    expect(day.extra).toEqual({ 'extra:youtube.com': 1260, 'extra:whatsapp.com': 300 });
-    expect(day.totalAll).toBe(2160);
-  });
-
-  it('gives a day with only tracked-only time a zero limit total', () => {
-    const day = build(EXTRA).days[8];
+  it('gives a day with only old extra: time no data', () => {
+    const day = build().days[8];
     expect(day.total).toBe(0);
     expect(day.values).toEqual({});
-    expect(day.totalAll).toBe(900);
   });
 
-  it('starts from the first day with any time, limit or tracked-only', () => {
-    expect(build(EXTRA).firstData).toBe(2);
-    const onlyExtra = buildUsage(START, TODAY, [SITE_ROWS[2]], [], {}, {}, 7, EXTRA);
-    expect(onlyExtra.firstData).toBe(8);
-    expect(onlyExtra.firstLimit).toBe(-1);
-    expect(buildUsage(START, TODAY, [], [], {}, {}, 7, EXTRA).firstData).toBe(-1);
-  });
-
-  it('never counts time twice when a tracked-only site is also a limit site', () => {
-    // YouTube was added to the daily-limit sites: its limit time has the plain key and is
-    // in the recorded total, while earlier tracked-only time keeps its own key.
-    const data = buildUsage(
-      START,
-      TODAY,
-      [
-        { day: '2026-09-30', site: 'youtube.com', seconds: 500 },
-        { day: '2026-09-30', site: 'extra:youtube.com', seconds: 200 }
-      ],
-      [{ day: '2026-09-30', seconds: 500 }],
-      {},
-      {},
-      7,
-      EXTRA
-    );
-    const day = data.days[2];
-    expect(data.series).toEqual(['youtube.com']);
-    expect(day.values).toEqual({ 'youtube.com': 500 });
-    expect(day.total).toBe(500);
-    expect(day.extra).toEqual({ 'extra:youtube.com': 200 });
-    expect(day.totalAll).toBe(700);
+  it('finds the first day with limit time', () => {
+    expect(build().firstLimit).toBe(2);
+    expect(buildUsage(START, TODAY, [SITE_ROWS[3]], [], {}, {}, 7).firstLimit).toBe(-1);
+    expect(buildUsage(START, TODAY, [], [], {}, {}, 7).firstLimit).toBe(-1);
   });
 
   it('counts limited phone time as limit time, once', () => {
@@ -93,23 +67,12 @@ describe('buildUsage', () => {
       [{ day: '2026-09-30', seconds: 1000 }],
       {},
       {},
-      7,
-      EXTRA
+      7
     );
     const day = data.days[2];
     expect(data.series).toContain('phone:instagram.com');
-    expect(data.extra).not.toContain('phone:instagram.com');
     expect(day.values).toEqual({ 'reddit.com': 600, 'phone:instagram.com': 400 });
     expect(day.total).toBe(1000);
-  });
-
-  it('treats every site as a limit site when no tracked-only sites are given', () => {
-    const data = build();
-    const day = data.days[2];
-    expect(data.series).toEqual(['extra:youtube.com', 'reddit.com', 'extra:whatsapp.com']);
-    expect(day.total).toBe(2160);
-    expect(day.totalAll).toBe(2160);
-    expect(day.extra).toEqual({});
   });
 });
 
@@ -162,133 +125,68 @@ describe('buildUsage with unused window time', () => {
       7
     );
     expect(data.days[2].total).toBe(0);
-    expect(data.days[2].totalAll).toBe(0);
     expect(data.firstLimit).toBe(-1);
-    expect(data.firstData).toBe(-1);
     expect(data.series).toEqual([]);
   });
 });
 
 describe('weekAverage', () => {
-  it('averages both totals over the days since the first recorded day', () => {
-    const week = weekAverage(build(EXTRA), 0)!;
+  it('averages over the days since the first limit day', () => {
+    const data = build();
+    const week = weekAverage(data, 0)!;
     expect(week.n).toBe(5);
-    expect(week.total).toBe(120);
-    expect(week.values).toEqual({ 'reddit.com': 120 });
-    expect(week.extra).toEqual({ 'extra:youtube.com': 252, 'extra:whatsapp.com': 60 });
-    expect(week.totalAll).toBe(432);
+    expect(week.total).toBe(24);
+    expect(week.values).toEqual({ 'linkedin.com': 24 });
+    expect(Object.keys(week).sort()).toEqual(['first', 'n', 'total', 'values']);
   });
 
   it('divides the current week by the days so far', () => {
-    const week = weekAverage(build(EXTRA), 1)!;
+    const week = weekAverage(build(), 1)!;
     expect(week.n).toBe(3);
     expect(week.total).toBe(0);
-    expect(week.extra).toEqual({ 'extra:youtube.com': 300, 'extra:whatsapp.com': 0 });
-    expect(week.totalAll).toBe(300);
+    expect(week.values).toEqual({ 'linkedin.com': 0 });
   });
 
-  it('averages tracked-only time from the day it was first recorded', () => {
-    // Limit time since Monday, YouTube only since Thursday.
+  it('counts weeks from the first limit day, not from old extra: time', () => {
     const data = buildUsage(
       START,
       TODAY,
       [
-        { day: '2026-09-28', site: 'reddit.com', seconds: 700 },
-        { day: '2026-10-01', site: 'extra:youtube.com', seconds: 400 }
-      ],
-      [{ day: '2026-09-28', seconds: 700 }],
-      {},
-      {},
-      7,
-      EXTRA
-    );
-    const week = weekAverage(data, 0)!;
-    expect(week.n).toBe(7);
-    expect(week.total).toBe(100);
-    expect(week.extra['extra:youtube.com']).toBe(100);
-    expect(week.totalAll).toBe(200);
-  });
-
-  it('averages each tracked-only site from its own first day', () => {
-    // YouTube since Monday, phone YouTube only since Friday.
-    const phone = 'extra:phone:youtube.com';
-    const data = buildUsage(
-      START,
-      TODAY,
-      [
-        { day: '2026-09-28', site: 'extra:youtube.com', seconds: 700 },
-        { day: '2026-10-02', site: phone, seconds: 600 }
-      ],
-      [],
-      {},
-      {},
-      7,
-      [...EXTRA, phone]
-    );
-    expect(data.series).toEqual([]);
-    const week = weekAverage(data, 0)!;
-    expect(week.total).toBe(0);
-    expect(week.extra['extra:youtube.com']).toBe(100);
-    expect(week.extra[phone]).toBe(200);
-    expect(week.totalAll).toBe(300);
-    // Later weeks still count from that first day, not from their own.
-    expect(weekAverage(data, 1)!.extra[phone]).toBe(0);
-  });
-
-  it('averages limit time from its own first day when tracked-only time is older', () => {
-    const data = buildUsage(
-      START,
-      TODAY,
-      [
-        { day: '2026-09-28', site: 'extra:youtube.com', seconds: 700 },
+        { day: '2026-09-28', site: 'extra:a.example', seconds: 700 },
         { day: '2026-10-01', site: 'reddit.com', seconds: 400 }
       ],
       [{ day: '2026-10-01', seconds: 400 }],
       {},
       {},
-      7,
-      EXTRA
+      7
     );
     const week = weekAverage(data, 0)!;
-    expect(week.n).toBe(7);
+    expect(week.n).toBe(4);
     expect(week.total).toBe(100);
     expect(week.values).toEqual({ 'reddit.com': 100 });
-    expect(week.extra['extra:youtube.com']).toBe(100);
-    expect(week.totalAll).toBe(200);
   });
 
-  it('shows no limit average when only tracked-only time exists', () => {
-    const data = buildUsage(START, TODAY, [SITE_ROWS[2]], [], {}, {}, 7, EXTRA);
-    const week = weekAverage(data, 1)!;
-    expect(week.n).toBe(2);
-    expect(week.total).toBe(0);
-    expect(week.extra['extra:youtube.com']).toBe(450);
-    expect(week.totalAll).toBe(450);
-  });
-
-  it('returns null outside the range or without any data', () => {
-    expect(weekAverage(build(EXTRA), 2)).toBeNull();
-    expect(weekAverage(build(EXTRA), -1)).toBeNull();
-    expect(weekAverage(buildUsage(START, TODAY, [], [], {}, {}, 7, EXTRA), 0)).toBeNull();
+  it('returns null outside the range or without limit time', () => {
+    expect(weekAverage(build(), 2)).toBeNull();
+    expect(weekAverage(build(), -1)).toBeNull();
+    expect(weekAverage(buildUsage(START, TODAY, [], [], {}, {}, 7), 0)).toBeNull();
+    expect(weekAverage(buildUsage(START, TODAY, [SITE_ROWS[3]], [], {}, {}, 7), 1)).toBeNull();
   });
 });
 
 describe('weekTotal', () => {
   it('adds up the whole week, per site and in total', () => {
-    const week = weekTotal(build(EXTRA), 0)!;
+    const week = weekTotal(build(), 0)!;
     expect(week.n).toBe(5);
-    expect(week.total).toBe(600);
-    expect(week.values).toEqual({ 'reddit.com': 600 });
-    expect(week.extra).toEqual({ 'extra:youtube.com': 1260, 'extra:whatsapp.com': 300 });
-    expect(week.totalAll).toBe(2160);
+    expect(week.total).toBe(120);
+    expect(week.values).toEqual({ 'linkedin.com': 120 });
+    expect(Object.keys(week).sort()).toEqual(['first', 'n', 'total', 'values']);
   });
 
   it('totals the current week over the days so far', () => {
-    const week = weekTotal(build(EXTRA), 1)!;
+    const week = weekTotal(build(), 1)!;
     expect(week.n).toBe(3);
     expect(week.total).toBe(0);
-    expect(week.extra).toEqual({ 'extra:youtube.com': 900, 'extra:whatsapp.com': 0 });
-    expect(week.totalAll).toBe(900);
   });
 
   it('is the average times the days counted when every day was recorded', () => {
@@ -307,15 +205,14 @@ describe('weekTotal', () => {
       ].map((day, i) => ({ day, seconds: 60 * (i + 1) })),
       {},
       {},
-      7,
-      EXTRA
+      7
     );
     expect(weekTotal(data, 0)!.total).toBe(weekAverage(data, 0)!.total * 7);
   });
 
-  it('returns null outside the range or without any data', () => {
-    expect(weekTotal(build(EXTRA), 2)).toBeNull();
-    expect(weekTotal(build(EXTRA), -1)).toBeNull();
-    expect(weekTotal(buildUsage(START, TODAY, [], [], {}, {}, 7, EXTRA), 0)).toBeNull();
+  it('returns null outside the range or without limit time', () => {
+    expect(weekTotal(build(), 2)).toBeNull();
+    expect(weekTotal(build(), -1)).toBeNull();
+    expect(weekTotal(buildUsage(START, TODAY, [], [], {}, {}, 7), 0)).toBeNull();
   });
 });
