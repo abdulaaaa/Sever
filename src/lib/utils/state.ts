@@ -1,12 +1,6 @@
 // Current state and the decision about what to do with an address.
 import { DEFAULT_BLOCKS, DEFAULT_SETTINGS, DEFAULT_FOCUS_CONFIG } from './defaults';
-import {
-  EXTRA_SITES,
-  EXTRA_PREFIX,
-  PHONE_LIMITS,
-  PHONE_LIMIT_PREFIX,
-  ALWAYS_ALLOWED
-} from './config';
+import { PHONE_LIMITS, PHONE_LIMIT_PREFIX, ALWAYS_ALLOWED } from './config';
 import { normHost, normalize, matches } from './match';
 import { schedActive, dayKey } from './schedule';
 import { watchUrl } from './people';
@@ -133,14 +127,8 @@ export function isBudgetSite(url: string, settings: Settings): boolean {
   return budgetSiteFor(url, settings) !== null;
 }
 
-// The tracked-only site this address belongs to, e.g. "youtube.com", or null.
-export function extraSiteFor(url: string): string | null {
-  return EXTRA_SITES.find((d) => matches(url, d)) ?? null;
-}
-
-// Adds counted seconds to the totals that haven't synced yet. A tracked-only site is
-// recorded per site under its own key and left out of the day's total, so it can never
-// use up the daily limit. Lock-in YouTube is logged with the session, not here.
+// Adds counted seconds to the totals that haven't synced yet. Lock-in YouTube is logged
+// with the session, not here.
 export function creditUsage(
   tracking: TrackingState,
   secs: number,
@@ -149,24 +137,11 @@ export function creditUsage(
   pendingSiteUsage: PendingSiteUsage
 ): void {
   if (tracking.focusVideo || secs <= 0) return;
-  if (!tracking.extra) pendingUsage[day] = (pendingUsage[day] || 0) + secs;
+  pendingUsage[day] = (pendingUsage[day] || 0) + secs;
   if (tracking.site) {
-    const key = tracking.extra ? EXTRA_PREFIX + tracking.site : tracking.site;
     const sites = (pendingSiteUsage[day] ||= {});
-    sites[key] = (sites[key] || 0) + secs;
+    sites[tracking.site] = (sites[tracking.site] || 0) + secs;
   }
-}
-
-// A YouTube video that is playing keeps counting with no mouse or keyboard input.
-// Not during a lock-in session, and not if YouTube is a budget site.
-export function countsWhileIdle(
-  url: string,
-  audible: boolean,
-  st: Pick<ExtensionState, 'settings' | 'focus'>
-): boolean {
-  return (
-    audible && isYouTube(url) && st.focus?.phase !== 'focus' && !isBudgetSite(url, st.settings)
-  );
 }
 
 // What to count time against while this address is in front, or null for nothing.
@@ -185,8 +160,7 @@ export function trackingFor(
     if (windowActive(st.windows ?? {}, site, now)) return { since: now, site, window: true };
     return st.out ? null : { since: now, site };
   }
-  const extra = extraSiteFor(url);
-  return extra ? { since: now, site: extra, extra: true } : null;
+  return null;
 }
 
 // Is this address on an always-allowed page: one of the user's allow rules or a built-in one?
