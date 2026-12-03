@@ -10,6 +10,7 @@ import {
 import { normHost, normalize, matches } from './match';
 import { schedActive, dayKey } from './schedule';
 import { watchUrl } from './people';
+import { cleanWindows, windowActive, windowHold } from './window';
 import { FOCUS_YT_RE, isYouTube, focusSites, ytMinimized } from './focus';
 import type {
   Block,
@@ -77,6 +78,7 @@ interface StorageData {
   lastError?: string;
   syncedAt?: number;
   focus?: FocusState;
+  windows?: unknown;
 }
 
 export async function loadState(): Promise<ExtensionState> {
@@ -86,7 +88,8 @@ export async function loadState(): Promise<ExtensionState> {
     'session',
     'lastError',
     'syncedAt',
-    'focus'
+    'focus',
+    'windows'
   ])) as StorageData;
 
   const blocks = s.cache?.blocks ?? DEFAULT_BLOCKS;
@@ -94,7 +97,11 @@ export async function loadState(): Promise<ExtensionState> {
   const day = dayKey();
   const today = s.cache?.usage?.day === day ? s.cache.usage : null;
   const pending = (s.pendingUsage || {})[day] || 0;
-  const { web, phone, held, used } = limitUsage(today?.seconds || 0, pending, today?.phone || {});
+  const usage = limitUsage(today?.seconds || 0, pending, today?.phone || {});
+  const { web, phone, held } = usage;
+  const windows = cleanWindows(s.windows);
+  const reserved = windowHold(windows, Date.now());
+  const used = usage.used + reserved;
   const limit = settings.daily_limit_minutes * 60;
 
   return {
@@ -106,6 +113,8 @@ export async function loadState(): Promise<ExtensionState> {
     web,
     phone,
     held,
+    reserved,
+    windows,
     session: s.session || null,
     lastError: s.lastError || null,
     syncedAt: s.syncedAt || null,
@@ -163,7 +172,7 @@ export function countsWhileIdle(
 // What to count time against while this address is in front, or null for nothing.
 export function trackingFor(
   url: string | null,
-  st: Pick<ExtensionState, 'settings' | 'out' | 'focus'>,
+  st: Pick<ExtensionState, 'settings' | 'out' | 'focus' | 'windows'>,
   now: number,
   gated: boolean = false // a budget site whose open wait hasn't been passed in this tab
 ): TrackingState | null {
@@ -171,7 +180,11 @@ export function trackingFor(
   // YouTube while the timer runs is logged with the session, not counted against the daily limit.
   if (st.focus?.phase === 'focus' && isYouTube(url)) return { since: now, focusVideo: true };
   const site = budgetSiteFor(url, st.settings);
-  if (site) return st.out || gated ? null : { since: now, site };
+  if (site) {
+    if (gated) return null;
+    if (windowActive(st.windows ?? {}, site, now)) return { since: now, site, window: true };
+    return st.out ? null : { since: now, site };
+  }
   const extra = extraSiteFor(url);
   return extra ? { since: now, site: extra, extra: true } : null;
 }
@@ -212,6 +225,9 @@ export function decide(
   } else if (isYouTube(url) && FOCUS_YT_RE.test(normalize(url)) && ytMinimized(st, date)) {
     return { yt: true };
   }
-  if (out && isBudgetSite(url, settings)) return { budget: true };
+  if (out) {
+    const site = budgetSiteFor(url, settings);
+    if (site && !windowActive(st.windows ?? {}, site, date.getTime())) return { budget: true };
+  }
   return null;
 }
