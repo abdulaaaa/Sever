@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildUsage, weekAverage, weekTotal } from './analytics';
+import { UNUSED_PREFIX } from './config';
 import type { SiteUsageRow, UsageDayRow } from '../types';
 
 // Monday 28 September to Wednesday 7 October 2026: one full week and three days.
@@ -109,6 +110,62 @@ describe('buildUsage', () => {
     expect(day.total).toBe(2160);
     expect(day.totalAll).toBe(2160);
     expect(day.extra).toEqual({});
+  });
+});
+
+describe('buildUsage with unused window time', () => {
+  const U = UNUSED_PREFIX + 'linkedin.com';
+
+  it('leaves unused time out of the total and the series', () => {
+    const rows: SiteUsageRow[] = [
+      { day: '2026-09-30', site: 'linkedin.com', seconds: 180 },
+      { day: '2026-09-30', site: 'x.com', seconds: 90 },
+      { day: '2026-09-30', site: U, seconds: 120 }
+    ];
+    const data = buildUsage(
+      START,
+      TODAY,
+      rows,
+      [{ day: '2026-09-30', seconds: 480 }],
+      { '2026-09-30': { 'x.com': 90, [U]: 0 } },
+      {},
+      7
+    );
+    const day = data.days[2];
+    expect(day.values).toEqual({ 'linkedin.com': 180, 'x.com': 180 });
+    expect(day.total).toBe(360);
+    expect(data.series).toEqual(['linkedin.com', 'x.com']);
+  });
+
+  it('subtracts unsynced unused time too', () => {
+    const data = buildUsage(
+      START,
+      TODAY,
+      [{ day: '2026-09-30', site: 'x.com', seconds: 100 }],
+      [{ day: '2026-09-30', seconds: 100 }],
+      { '2026-09-30': { [U]: 300 } },
+      { '2026-09-30': 300 },
+      7
+    );
+    expect(data.days[2].total).toBe(100);
+    expect(data.series).toEqual(['x.com']);
+  });
+
+  it('does not count a day with only unused time as a limit day', () => {
+    const data = buildUsage(
+      START,
+      TODAY,
+      [{ day: '2026-09-30', site: U, seconds: 120 }],
+      [{ day: '2026-09-30', seconds: 120 }],
+      {},
+      {},
+      7
+    );
+    expect(data.days[2].total).toBe(0);
+    expect(data.days[2].totalAll).toBe(0);
+    expect(data.firstLimit).toBe(-1);
+    expect(data.firstData).toBe(-1);
+    expect(data.series).toEqual([]);
   });
 });
 
