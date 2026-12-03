@@ -63,6 +63,8 @@ export interface ExtensionState {
   web: number; // website seconds today
   phone: number; // seconds actually used in the limited iPhone apps today
   held: number; // seconds held back for those apps
+  reserved?: number; // seconds held back for running access windows (already in used)
+  windows?: Windows; // running access windows, by site
   session: Session | null;
   lastError: string | null;
   syncedAt: number | null;
@@ -154,6 +156,7 @@ export interface TrackingState {
   site?: string; // budget site or tracked-only site being counted
   extra?: boolean; // tracked-only site: recorded per site, not counted against the limit
   focusVideo?: boolean; // YouTube during a lock-in session: logged, not counted against the limit
+  window?: boolean; // the site has a running access window: its time is already held in used
 }
 
 // A daily-limit site unlocked after its open wait. The whole window comes off the daily limit

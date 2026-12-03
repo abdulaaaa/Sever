@@ -49,6 +49,7 @@ const state = (over: Partial<ExtensionState> = {}): ExtensionState => ({
   web: 0,
   phone: 0,
   held: 0,
+  reserved: 0,
   session: null,
   lastError: null,
   syncedAt: null,
@@ -398,6 +399,66 @@ describe('decide', () => {
       ).toEqual({
         budget: true
       });
+    });
+  });
+});
+
+describe('access windows', () => {
+  const NOW = new Date(2026, 0, 5, 12, 0);
+  const win = (end: number, secs = 300, used = 0) => ({
+    'x.com': { day: '2026-01-05', start: end - secs * 1000, end, secs, used }
+  });
+
+  it('lets a site with an active window through when out, and blocks it after', () => {
+    const live = state({ out: true, windows: win(NOW.getTime() + 60_000) });
+    expect(decide('https://x.com/home', live, NOW)).toBeNull();
+    const over = state({ out: true, windows: win(NOW.getTime() - 1) });
+    expect(decide('https://x.com/home', over, NOW)).toEqual({ budget: true });
+  });
+
+  it('a scheduled block still wins over the window', () => {
+    const block: Block = {
+      id: 'b1',
+      kind: 'site',
+      target: 'x.com',
+      schedule: { days: [0, 1, 2, 3, 4, 5, 6], start: '00:00', end: '23:59' }
+    } as unknown as Block;
+    const st = state({ out: true, blocks: [block], windows: win(NOW.getTime() + 60_000) });
+    expect(decide('https://x.com/home', st, NOW)).toEqual({ id: 'b1' });
+  });
+
+  it('trackingFor marks a site with an active window and tracks it even when out', () => {
+    const now = NOW.getTime();
+    const st = state({ out: true, windows: win(now + 60_000) });
+    expect(trackingFor('https://x.com/home', st, now)).toEqual({
+      since: now,
+      site: 'x.com',
+      window: true
+    });
+    expect(trackingFor('https://x.com/home', state({ out: true }), now)).toBeNull();
+  });
+
+  describe('loadState', () => {
+    it('adds the window hold to used and flips out past the limit', async () => {
+      const now = Date.now();
+      const day = (await import('./schedule')).dayKey();
+      const store: Record<string, unknown> = {
+        cache: {
+          blocks: [],
+          settings: { ...DEFAULT_SETTINGS, daily_limit_minutes: 10 },
+          usage: { day, seconds: 400, phone: {} }
+        },
+        windows: { 'x.com': { day, start: now, end: now + 300_000, secs: 300, used: 0 } }
+      };
+      vi.stubGlobal('chrome', { storage: { local: { get: async () => store } } });
+      const { loadState } = await import('./state');
+      const s = await loadState();
+      vi.unstubAllGlobals();
+      expect(s.reserved).toBe(300);
+      expect(s.web).toBe(400);
+      expect(s.used).toBeGreaterThanOrEqual(700);
+      expect(s.out).toBe(true);
+      expect(Object.keys(s.windows ?? {})).toEqual(['x.com']);
     });
   });
 });
