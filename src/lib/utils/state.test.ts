@@ -5,10 +5,8 @@ import {
   addOpenPhone,
   budgetSiteFor,
   isBudgetSite,
-  extraSiteFor,
   trackingFor,
   creditUsage,
-  countsWhileIdle,
   decide,
   isAllowed
 } from './state';
@@ -83,10 +81,10 @@ describe('addOpenPhone', () => {
     expect(r).toEqual({ server: 1080, phone: { 'instagram.com': 720, 'linkedin.com': 60 } });
   });
 
-  it('ignores tracked-only apps and sessions started on another day', () => {
+  it('ignores other keys and sessions started on another day', () => {
     const phone = { 'instagram.com': 600 };
     const r = addOpenPhone(day, 900, phone, [
-      { day, site: 'extra:phone:youtube.com', seconds: 300 },
+      { day, site: 'unused:instagram.com', seconds: 300 },
       { day: '2026-11-07', site: 'phone:instagram.com', seconds: 300 }
     ]);
     expect(r).toEqual({ server: 900, phone: { 'instagram.com': 600 } });
@@ -144,20 +142,6 @@ describe('budgetSiteFor and isBudgetSite', () => {
   });
 });
 
-describe('extraSiteFor', () => {
-  it('finds YouTube and WhatsApp, including their subdomains', () => {
-    expect(extraSiteFor('https://www.youtube.com/watch?v=abc')).toBe('youtube.com');
-    expect(extraSiteFor('https://music.youtube.com/')).toBe('youtube.com');
-    expect(extraSiteFor('https://web.whatsapp.com/')).toBe('whatsapp.com');
-  });
-
-  it('returns null for other sites and invalid addresses', () => {
-    expect(extraSiteFor('https://example.com/youtube.com')).toBeNull();
-    expect(extraSiteFor('https://notyoutube.com/')).toBeNull();
-    expect(extraSiteFor('not a url')).toBeNull();
-  });
-});
-
 describe('trackingFor', () => {
   const focus: FocusState = { task: 'write', totalMs: 3_600_000, phase: 'focus', endsAt: 10_000 };
   const YT = 'https://www.youtube.com/watch?v=abc';
@@ -181,38 +165,22 @@ describe('trackingFor', () => {
       since: 5,
       site: 'x.com'
     });
-    // The gate is only for budget sites
-    expect(trackingFor('https://web.whatsapp.com/', state(), 5, true)).toEqual({
-      since: 5,
-      site: 'whatsapp.com',
-      extra: true
-    });
   });
 
-  it('records YouTube and WhatsApp apart from the limit, even when it is used up', () => {
-    expect(trackingFor(YT, state(), 5)).toEqual({ since: 5, site: 'youtube.com', extra: true });
-    expect(trackingFor('https://web.whatsapp.com/', state({ out: true }), 5)).toEqual({
-      since: 5,
-      site: 'whatsapp.com',
-      extra: true
-    });
+  it('tracks nothing for sites outside a session and the budget list', () => {
+    expect(trackingFor(YT, state(), 5)).toBeNull();
+    expect(trackingFor(YT, state({ out: true }), 5)).toBeNull();
+    expect(trackingFor('https://chat.example.org/', state(), 5)).toBeNull();
+    expect(trackingFor('https://chat.example.org/', state(), 5, true)).toBeNull();
   });
 
   it('logs YouTube with the session while the lock-in timer runs', () => {
     expect(trackingFor(YT, state({ focus }), 5)).toEqual({ since: 5, focusVideo: true });
-    expect(trackingFor(YT, state({ focus: { ...focus, phase: 'paused' } }), 5)).toEqual({
-      since: 5,
-      site: 'youtube.com',
-      extra: true
-    });
-    expect(trackingFor('https://web.whatsapp.com/', state({ focus }), 5)).toEqual({
-      since: 5,
-      site: 'whatsapp.com',
-      extra: true
-    });
+    expect(trackingFor(YT, state({ focus: { ...focus, phase: 'paused' } }), 5)).toBeNull();
+    expect(trackingFor('https://chat.example.org/', state({ focus }), 5)).toBeNull();
   });
 
-  it('treats a site in both lists as a budget site', () => {
+  it('tracks YouTube as a budget site when it is on the budget list', () => {
     const settings: Settings = { ...DEFAULT_SETTINGS, budget_sites: ['youtube.com'] };
     expect(trackingFor(YT, state({ settings }), 5)).toEqual({ since: 5, site: 'youtube.com' });
     expect(trackingFor(YT, state({ settings, out: true }), 5)).toBeNull();
@@ -230,13 +198,12 @@ describe('creditUsage', () => {
     expect(sites).toEqual({ [DAY]: { 'reddit.com': 34 } });
   });
 
-  it('keeps tracked-only time out of the daily total, under its own key', () => {
+  it('only writes the day total and the site key', () => {
     const usage: PendingUsage = { [DAY]: 10 };
     const sites: PendingSiteUsage = {};
-    creditUsage({ since: 0, site: 'youtube.com', extra: true }, 30, DAY, usage, sites);
-    creditUsage({ since: 0, site: 'whatsapp.com', extra: true }, 5, DAY, usage, sites);
-    expect(usage).toEqual({ [DAY]: 10 });
-    expect(sites).toEqual({ [DAY]: { 'extra:youtube.com': 30, 'extra:whatsapp.com': 5 } });
+    creditUsage({ since: 0, site: 'youtube.com' }, 30, DAY, usage, sites);
+    expect(usage).toEqual({ [DAY]: 40 });
+    expect(sites).toEqual({ [DAY]: { 'youtube.com': 30 } });
   });
 
   it('records nothing for lock-in YouTube or for no time', () => {
@@ -246,27 +213,6 @@ describe('creditUsage', () => {
     creditUsage({ since: 0, site: 'reddit.com' }, 0, DAY, usage, sites);
     expect(usage).toEqual({});
     expect(sites).toEqual({});
-  });
-});
-
-describe('countsWhileIdle', () => {
-  const focus: FocusState = { task: 'write', totalMs: 3_600_000, phase: 'focus', endsAt: 10_000 };
-  const YT = 'https://www.youtube.com/watch?v=abc';
-
-  it('keeps counting a YouTube video that is playing', () => {
-    expect(countsWhileIdle(YT, true, state())).toBe(true);
-  });
-
-  it('stops for a silent video and for other sites', () => {
-    expect(countsWhileIdle(YT, false, state())).toBe(false);
-    expect(countsWhileIdle('https://web.whatsapp.com/', true, state())).toBe(false);
-    expect(countsWhileIdle('https://www.reddit.com/', true, state())).toBe(false);
-  });
-
-  it('stops during a lock-in session and when YouTube is a budget site', () => {
-    expect(countsWhileIdle(YT, true, state({ focus }))).toBe(false);
-    const settings: Settings = { ...DEFAULT_SETTINGS, budget_sites: ['youtube.com'] };
-    expect(countsWhileIdle(YT, true, state({ settings }))).toBe(false);
   });
 });
 

@@ -153,8 +153,7 @@ export interface DecisionResult {
 // Tracking state stored in session storage
 export interface TrackingState {
   since: number; // timestamp
-  site?: string; // budget site or tracked-only site being counted
-  extra?: boolean; // tracked-only site: recorded per site, not counted against the limit
+  site?: string; // budget site being counted
   focusVideo?: boolean; // YouTube during a lock-in session: logged, not counted against the limit
   window?: boolean; // the site has a running access window: its time is already held in used
 }
