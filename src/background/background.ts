@@ -42,7 +42,9 @@ import {
   insertSettings,
   addUsage,
   addSiteUsage,
-  addFocus
+  addFocus,
+  applyPending,
+  updateSettings
 } from '../lib/services/supa';
 import type {
   ExtensionState,
@@ -162,6 +164,9 @@ async function sync(): Promise<void> {
     await flushPending();
     await flushSiteUsage().catch((e) => console.warn('Sever: site usage not synced:', e));
     await flushFocus().catch((e) => console.warn('Sever: lock-in history not synced:', e));
+    // Queued changes that are due go in first, so the reads below see them. The function is
+    // missing until queue.sql is run; that, or any other failure, must not stop the sync.
+    await applyPending().catch((e) => console.warn('Sever: pending changes not applied:', e));
     const day = dayKey();
     let [blocks, settingsRows, usageRows, phone, open] = await Promise.all([
       fetchBlocks(),
@@ -186,6 +191,19 @@ async function sync(): Promise<void> {
     }
 
     const s = settingsRows[0];
+    // Tell the database this browser's time zone, once. The column may not exist yet.
+    if (!s.time_zone) {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const userId = (s as { user_id?: string }).user_id;
+      if (tz && userId) {
+        try {
+          await updateSettings(userId, { time_zone: tz });
+          s.time_zone = tz;
+        } catch (e) {
+          console.warn('Sever: time zone not saved:', e);
+        }
+      }
+    }
     const today = addOpenPhone(day, usageRows[0]?.seconds || 0, phone, open);
     await chrome.storage.local.set({
       cache: {
@@ -198,7 +216,8 @@ async function sync(): Promise<void> {
           focus_config: s.focus_config || {},
           open_delay_seconds: s.open_delay_seconds ?? undefined,
           access_window_minutes: s.access_window_minutes ?? undefined,
-          yt_minimize_schedule: s.yt_minimize_schedule ?? null
+          yt_minimize_schedule: s.yt_minimize_schedule ?? null,
+          time_zone: s.time_zone || null
         },
         usage: { day, seconds: today.server, phone: today.phone }
       },
