@@ -12,6 +12,7 @@
   import { updateSettings, insertBlock, deleteBlock, updateBlock } from '../../lib/services/supa';
   import { watchSquash } from '../../lib/utils/watch';
   import { openDelay, MAX_OPEN_DELAY } from '../../lib/utils/gate';
+  import { windowMinutes, MAX_ACCESS_WINDOW } from '../../lib/utils/window';
   import type { ExtensionState, Block, Schedule, Settings } from '../../lib/types';
 
   let st: ExtensionState | null = $state(null);
@@ -22,6 +23,7 @@
   // Form inputs
   let limitValue = $state(80);
   let delayValue = $state(30);
+  let windowValue = $state(5);
   let budgetInput = $state('');
   let personName = $state('');
   let personLink = $state('');
@@ -237,6 +239,7 @@
     // Daily limit
     limitValue = st.settings.daily_limit_minutes;
     delayValue = openDelay(st.settings);
+    windowValue = windowMinutes(st.settings);
     budgetSites = [...st.settings.budget_sites];
 
     // People
@@ -316,6 +319,16 @@
       return;
     }
     run(() => saveSettings({ open_delay_seconds: v }), v ? 'Wait saved.' : 'Wait turned off.');
+  }
+
+  function handleWindowSubmit(e: Event): void {
+    e.preventDefault();
+    const v = Math.round(Number(windowValue));
+    if (!(v >= 1 && v <= MAX_ACCESS_WINDOW)) {
+      toast(`Enter 1 to ${MAX_ACCESS_WINDOW} minutes.`);
+      return;
+    }
+    run(() => saveSettings({ access_window_minutes: v }), 'Access window saved.');
   }
 
   function handleRemoveBudgetSite(site: string): void {
@@ -638,9 +651,17 @@
         <span>seconds to wait before one opens (0 = no wait)</span>
         <button>Save</button>
       </form>
+      <form class="limit-row" onsubmit={handleWindowSubmit}>
+        <input type="number" bind:value={windowValue} min="1" max={MAX_ACCESS_WINDOW} step="1" />
+        <span>minutes it stays open (access window)</span>
+        <button>Save</button>
+      </form>
       <p class="muted small">
-        Click Open, then stay on the tab until the wait ends. Switching tabs starts it over, and
-        time only counts once the site is open.
+        Click Open, then stay on the tab until the wait ends. Switching tabs starts the wait over.
+        Once the site opens, the whole access window comes off your daily limit straight away, and
+        the site locks again when it ends. You can switch tabs and come back while it runs. Only the
+        time you actually spend on the site shows in Analytics. A new length applies to the next
+        window you open.
       </p>
       <div class="chips">
         <!-- eslint-disable-next-line svelte/require-each-key -- entries may repeat -->
