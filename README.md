@@ -266,7 +266,7 @@ The URL and anon key are the same values the extension uses, and on their own th
 ## Upgrading an existing install
 
 1. Pull the latest code, then run `npm install` and `npm run build`.
-2. Re-run [`supabase/schema.sql`](supabase/schema.sql). It adds any missing tables, columns and functions and leaves your data alone.
+2. Re-run [`supabase/schema.sql`](supabase/schema.sql). It adds any missing tables, columns and functions and leaves your data alone. Saving the access window length in Settings fails until the `access_window_minutes` column it adds exists.
 3. If you use the iPhone apps, re-run [`supabase/phone.sql`](supabase/phone.sql). Your secret and tables are kept.
 4. Reload the extension on **every** device. A device on an older build doesn't hold back the phone minutes, so it would let websites use them.
 5. Check the daily limit in Settings. Out of 80 minutes, the 20 phone minutes are held back; if the limit is still 60, websites only get 40.

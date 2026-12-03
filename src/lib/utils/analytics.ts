@@ -1,5 +1,6 @@
 // Turning usage rows into days, weekly averages and weekly totals for the analytics page.
 import { dayKey } from './schedule';
+import { UNUSED_PREFIX } from './config';
 import type { SiteUsageRow, UsageDayRow, PendingUsage, PendingSiteUsage } from '../types';
 
 export const OTHER = 'Other sites';
@@ -40,7 +41,8 @@ export function addDays(d: Date, n: number): Date {
 // One entry per day from start to today. Server rows and time not yet synced
 // are added together. The `slots` most-used sites keep their own series; the
 // rest are folded into OTHER. Sites in `extra` don't count against the daily
-// limit, so they stay out of the series and the total.
+// limit, so they stay out of the series and the total. Unused window time
+// (`unused:` keys) is taken off the total and never shown.
 export function buildUsage(
   start: Date,
   today: Date,
@@ -53,7 +55,12 @@ export function buildUsage(
 ): UsageData {
   const sites: Record<string, Record<string, number>> = {};
   const extras: Record<string, Record<string, number>> = {};
+  const unused: Record<string, number> = {}; // window time nobody used, per day
   const addSite = (day: string, site: string, secs: number): void => {
+    if (site.startsWith(UNUSED_PREFIX)) {
+      unused[day] = (unused[day] || 0) + secs;
+      return;
+    }
     const m = ((extra.includes(site) ? extras : sites)[day] ||= {});
     m[site] = (m[site] || 0) + secs;
   };
@@ -87,7 +94,8 @@ export function buildUsage(
     }
     // The day's total is the recorded total, not the sum of the sites: the two
     // are rounded separately when synced and can differ by a few seconds.
-    day.total = Math.max(totals[day.key] || 0, split);
+    // Unused window time is in the recorded total but isn't real use.
+    day.total = Math.max((totals[day.key] || 0) - (unused[day.key] || 0), split);
     const gap = day.total - split;
     if (gap >= 60) day.values[UNSPLIT] = gap;
     day.totalAll = day.total + Object.values(day.extra).reduce((a, b) => a + b, 0);

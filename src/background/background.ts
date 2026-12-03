@@ -9,8 +9,8 @@ import {
   budgetSiteFor,
   isAllowed
 } from '../lib/utils/state';
-import { ALWAYS_ALLOWED } from '../lib/utils/config';
-import { domainsFor, pageRegex, isSiteTarget } from '../lib/utils/match';
+import { ALWAYS_ALLOWED, UNUSED_PREFIX } from '../lib/utils/config';
+import { domainsFor, pageRegex, isSiteTarget, normHost } from '../lib/utils/match';
 import { schedActive, dayKey } from '../lib/utils/schedule';
 import { watchTerms, isWatchScope } from '../lib/utils/people';
 import {
@@ -23,7 +23,16 @@ import {
   emptyFocusDay,
   ytMinimized
 } from '../lib/utils/focus';
-import { openDelay, gateOpen, gateStart, gatePass, gateReset, type Gates } from '../lib/utils/gate';
+import { openDelay, gateStart, gatePass, gateReset, type Gates } from '../lib/utils/gate';
+import {
+  cleanWindows,
+  windowActive,
+  windowCredit,
+  windowExpire,
+  windowMinutes,
+  windowNextEnd,
+  windowOpen
+} from '../lib/utils/window';
 import {
   fetchBlocks,
   fetchSettings,
@@ -48,7 +57,9 @@ import type {
   FocusLog,
   WarnedState,
   SiteUsageRow,
-  Cache
+  Cache,
+  GateReply,
+  Windows
 } from '../lib/types';
 
 const TICK_CAP_MS = 75_000; // never count more than this between two checks (sleep, etc.)
@@ -187,6 +198,7 @@ async function sync(): Promise<void> {
           person_terms: s.person_terms || {},
           focus_config: s.focus_config || {},
           open_delay_seconds: s.open_delay_seconds ?? undefined,
+          access_window_minutes: s.access_window_minutes ?? undefined,
           yt_minimize_schedule: s.yt_minimize_schedule ?? null
         },
         usage: { day, seconds: today.server, phone: today.phone }
@@ -258,7 +270,11 @@ async function applyRules(st: ExtensionState): Promise<void> {
   }
 
   if (st.out) {
-    const domains = [...new Set(st.settings.budget_sites.flatMap((d) => domainsFor(d)))];
+    // A site whose access window is running stays open until the window ends.
+    const shut = st.settings.budget_sites.filter(
+      (d) => !windowActive(st.windows ?? {}, normHost(d), Date.now())
+    );
+    const domains = [...new Set(shut.flatMap((d) => domainsFor(d)))];
     if (domains.length) {
       rules.push({
         id: id++,
@@ -360,8 +376,13 @@ async function track(): Promise<ExtensionState> {
     tracking?: TrackingState;
   };
 
+  let windows = await getWindows();
   if (tracking) {
-    const secs = Math.min(now - tracking.since, TICK_CAP_MS) / 1000;
+    let secs = Math.min(now - tracking.since, TICK_CAP_MS) / 1000;
+    // Time in a window counts only up to its end; it also eats into the window's hold.
+    const w = tracking.window && tracking.site ? windows[tracking.site] : undefined;
+    if (tracking.window) secs = w ? Math.min(secs, (w.end - tracking.since) / 1000) : 0;
+    if (w && secs > 0) windows = windowCredit(windows, tracking.site!, secs);
     if (secs > 0 && tracking.focusVideo) {
       await logFocus((d) => {
         d.video += secs;
@@ -374,24 +395,58 @@ async function track(): Promise<ExtensionState> {
         pendingUsage?: PendingUsage;
         pendingSiteUsage?: PendingSiteUsage;
       };
-      creditUsage(tracking, secs, dayKey(), pendingUsage, pendingSiteUsage);
-      await chrome.storage.local.set({ pendingUsage, pendingSiteUsage });
+      creditUsage(tracking, secs, w?.day ?? dayKey(), pendingUsage, pendingSiteUsage);
+      await chrome.storage.local.set({ pendingUsage, pendingSiteUsage, windows });
     }
   }
+  await expireWindows(windows, now);
 
   const st = await loadState();
   const tab = await activeTab(st);
   const site = tab && gateSite(tab.url, st);
-  const gated = !!site && !gateOpen(await getGates(), tab.id, site);
+  const gated = !!site && !windowActive(st.windows ?? {}, site, now);
   await chrome.storage.session.set({ tracking: trackingFor(tab?.url ?? null, st, now, gated) });
   return st;
 }
 
+// ---------- access windows ----------
+async function getWindows(): Promise<Windows> {
+  const { windows } = (await chrome.storage.local.get('windows')) as { windows?: unknown };
+  return cleanWindows(windows);
+}
+
+// Charges the unused time of every window that has ended, then sets the alarm for the next end.
+// Unused time goes into the day's limit total and under "unused:<site>", which Analytics leaves out.
+async function expireWindows(windows: Windows, now: number): Promise<void> {
+  const out = windowExpire(windows, now);
+  if (out.unused.length) {
+    const { pendingUsage = {}, pendingSiteUsage = {} } = (await chrome.storage.local.get([
+      'pendingUsage',
+      'pendingSiteUsage'
+    ])) as { pendingUsage?: PendingUsage; pendingSiteUsage?: PendingSiteUsage };
+    for (const u of out.unused) {
+      pendingUsage[u.day] = (pendingUsage[u.day] || 0) + u.secs;
+      const sites = (pendingSiteUsage[u.day] ||= {});
+      const key = UNUSED_PREFIX + u.site;
+      sites[key] = (sites[key] || 0) + u.secs;
+    }
+    await chrome.storage.local.set({ pendingUsage, pendingSiteUsage, windows: out.windows });
+  } else if (out.windows !== windows) {
+    await chrome.storage.local.set({ windows: out.windows });
+  }
+  await armWindowAlarm(out.windows);
+}
+
+async function armWindowAlarm(windows: Windows): Promise<void> {
+  const next = windowNextEnd(windows);
+  if (next !== null) await chrome.alarms.create('window', { when: next });
+}
+
 // ---------- the wait before a daily-limit site opens ----------
-// The budget site this page needs the wait for, or null: no wait when it's off, when the page
-// is blocked anyway (limit used up, lock-in session), or on an always-allowed page.
+// The budget site this page needs Open for, or null: not when the page is blocked anyway
+// (limit used up with no window running, lock-in session), or on an always-allowed page.
 function gateSite(url: string, st: ExtensionState): string | null {
-  if (!openDelay(st.settings) || st.out || decide(url, st)) return null;
+  if (decide(url, st)) return null;
   if (isAllowed(url, st.blocks)) return null;
   return budgetSiteFor(url, st.settings);
 }
@@ -403,8 +458,9 @@ async function getGates(): Promise<Gates> {
 
 const setGates = (gates: Gates): Promise<void> => chrome.storage.session.set({ gates });
 
-// Is time being counted against the daily limit right now?
-const countingNow = (t?: TrackingState | null): boolean => !!t && !t.focusVideo && !t.extra;
+// Is time being taken off the daily limit right now? Not inside a window: that time is held already.
+const countingNow = (t?: TrackingState | null): boolean =>
+  !!t && !t.focusVideo && !t.extra && !t.window;
 
 // ---------- lock-in mode ----------
 const ICON = chrome.runtime.getURL('src/assets/icons/128.png');
@@ -762,6 +818,7 @@ chrome.alarms.onAlarm.addListener((a) => {
     });
   }
   if (a.name === 'focus') serial(focusTickSafe);
+  if (a.name === 'window') serial(() => refresh({ doSync: false }));
   if (a.name === 'focusNag') {
     serial(async () => {
       const f = await getFocus();
@@ -791,7 +848,7 @@ const retrack = (): void => {
   });
 };
 
-// Switching tabs closes every gate: coming back to a daily-limit site means waiting again.
+// Switching tabs cancels every open wait. A site whose window is running stays open.
 chrome.tabs.onActivated.addListener(() => {
   serial(() => setGates({}));
   retrack();
@@ -800,7 +857,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   serial(async () => setGates(gateReset(await getGates(), tabId)));
 });
 chrome.tabs.onUpdated.addListener((tabId, info) => {
-  // Leaving the site in the same tab closes its gate too.
+  // Leaving the site in the same tab cancels its wait too.
   if (info.url) {
     const url = info.url;
     serial(async () => {
@@ -949,36 +1006,56 @@ chrome.runtime.onMessage.addListener(
         const tab = sender.tab?.id;
         const url = sender.tab?.url;
         const site = tab !== undefined && url ? gateSite(url, st) : null;
+        const answer = (r: GateReply): void => reply(r);
         if (tab === undefined || !site) {
-          reply({ gated: false });
+          answer({ gated: false });
+          return;
+        }
+        const now = Date.now();
+        const running = windowActive(st.windows ?? {}, site, now);
+        if (running) {
+          answer({ gated: false, endsAt: running.end });
           return;
         }
         const delay = openDelay(st.settings);
+        const minutes = windowMinutes(st.settings);
         let gates = await getGates();
         if (type === 'gateStart') {
-          gates = gateStart(gates, tab, site, Date.now());
+          gates = gateStart(gates, tab, site, now);
           await setGates(gates);
-          reply({ gated: true, delay, waitMs: delay * 1000 });
+          answer({ gated: true, delay, waitMs: delay * 1000, windowMinutes: minutes });
           return;
         }
         if (type === 'gateReset') {
           gates = gateReset(gates, tab);
           await setGates(gates);
         }
-        if (type === 'gatePass') {
-          const passed = gatePass(gates, tab, site, Date.now(), delay);
-          if (passed) {
-            gates = passed;
-            await setGates(gates);
-            await track(); // start counting from now
+        if (type === 'gatePass' && gatePass(gates, tab, site, now, delay)) {
+          // The wait is over: open the site's window and take all of it off the limit now.
+          // Charge any window that has ended first, so a new one never replaces it uncharged.
+          // Its hold just moves into pending usage, so st.used is still right.
+          await expireWindows(await getWindows(), now);
+          const windows = windowOpen(
+            await getWindows(),
+            site,
+            now,
+            st.limit - st.used,
+            st.settings
+          );
+          await setGates(gateReset(gates, tab));
+          if (windows[site]) {
+            await chrome.storage.local.set({ windows });
+            await armWindowAlarm(windows);
+            await refresh({ doSync: false, doSweep: false }); // rules, tracking and badge
+            answer({ gated: false, endsAt: windows[site].end });
+            return;
           }
+          gates = gateReset(gates, tab);
         }
         const g = gates[tab];
         const waitMs =
-          g && g.site === site && !g.open
-            ? Math.max(0, g.startedAt + delay * 1000 - Date.now())
-            : null;
-        reply({ gated: !gateOpen(gates, tab, site), delay, waitMs });
+          g && g.site === site && !g.open ? Math.max(0, g.startedAt + delay * 1000 - now) : null;
+        answer({ gated: true, delay, waitMs, windowMinutes: minutes });
       });
       return true;
     }
@@ -998,15 +1075,9 @@ chrome.runtime.onMessage.addListener(
           return;
         }
 
-        // Only on budget sites, once the wait to open them is over.
+        // Only on budget sites whose access window is running.
         const site = budgetSiteFor(url, st.settings);
-        const tabId = sender.tab?.id;
-        const waiting =
-          !!openDelay(st.settings) &&
-          tabId !== undefined &&
-          !!site &&
-          !gateOpen(await getGates(), tabId, site);
-        reply({ show: !!site && !waiting });
+        reply({ show: !!site && !!windowActive(st.windows ?? {}, site, Date.now()) });
       });
       return true;
     }
