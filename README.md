@@ -22,7 +22,7 @@ A personal Chrome extension that blocks distracting websites, caps daily social 
 
 ## Quick start
 
-1. Create a Supabase project and run [`supabase/schema.sql`](supabase/schema.sql) in its SQL Editor.
+1. Create a Supabase project and run [`supabase/schema.sql`](supabase/schema.sql), then [`supabase/queue.sql`](supabase/queue.sql), in its SQL Editor.
 2. Create one user under **Authentication → Users**.
 3. `npm install`, copy `.env.example` to `.env` and fill in your project URL and anon key.
 4. `npm run build`, then load the `dist` folder in `chrome://extensions/`.
@@ -39,7 +39,8 @@ You need Chrome (or another Chromium browser such as Brave or Edge), a free [Sup
 1. Create a Supabase project.
 2. In **Project Settings → API**, copy the **Project URL** and the **anon public key**.
 3. In **SQL Editor**, run [`supabase/schema.sql`](supabase/schema.sql). It's safe to run again on an existing database: it only adds what's missing and replaces the functions. Row-level security keeps every row private to its user.
-4. In **Authentication → Users**, create **one** user with an email and password.
+4. Run [`supabase/queue.sql`](supabase/queue.sql) the same way. It adds the 24-hour queue for loosening changes.
+5. In **Authentication → Users**, create **one** user with an email and password.
 
 ### 2. Build and load the extension
 
@@ -187,7 +188,11 @@ Click **Analytics** in the popup to see time per daily-limit site per day, and e
 
 ### Settings lock
 
-Set an unlock schedule in Settings, and everything else can then only be changed inside that window, so you can't switch blocks off in a weak moment. With no schedule, settings are always unlocked.
+Set an unlock schedule in Settings to stop you switching blocks off in a weak moment. With no schedule, settings are always unlocked.
+
+- **Inside the unlock window**: every change applies at once.
+- **Outside it**: changes that tighten Sever still apply at once, such as adding a site or block, raising the open wait, or turning the lock on. Changes that loosen it wait 24 hours, such as raising the limit or access window, removing a site, block or name, adding an allow rule, or changing the lock. They show under **Pending changes** with the time left, and you can cancel them until then.
+- **The database enforces it**, so editing the extension can't skip the wait. Run [`supabase/queue.sql`](supabase/queue.sql) once to set this up.
 
 ### Sync and offline use
 
@@ -259,10 +264,11 @@ The URL and anon key are the same values the extension uses, and on their own th
 
 1. Pull the latest code, then run `npm install` and `npm run build`.
 2. Re-run [`supabase/schema.sql`](supabase/schema.sql). It adds any missing tables, columns and functions and leaves your data alone. Saving the access window length in Settings fails until the `access_window_minutes` column it adds exists.
-3. If you use the iPhone apps, re-run [`supabase/phone.sql`](supabase/phone.sql). Your secret and tables are kept. It only accepts Instagram and LinkedIn, so delete any Shortcuts automation for another app.
-4. Reload the extension on **every** device. A device on an older build doesn't hold back the phone minutes, so it would let websites use them.
-5. Check the daily limit in Settings. Out of 80 minutes, the 20 phone minutes are held back; if the limit is still 60, websites only get 40.
-6. Attempt counts for blocked people were removed. If your database still has the `attempts` table, you can drop it with `DROP TABLE IF EXISTS attempts;`. Nothing reads it any more.
+3. Run [`supabase/queue.sql`](supabase/queue.sql) for the 24-hour queue. It's safe to run again.
+4. If you use the iPhone apps, re-run [`supabase/phone.sql`](supabase/phone.sql). Your secret and tables are kept. It only accepts Instagram and LinkedIn, so delete any Shortcuts automation for another app.
+5. Reload the extension on **every** device. A device on an older build doesn't hold back the phone minutes, so it would let websites use them.
+6. Check the daily limit in Settings. Out of 80 minutes, the 20 phone minutes are held back; if the limit is still 60, websites only get 40.
+7. Attempt counts for blocked people were removed. If your database still has the `attempts` table, you can drop it with `DROP TABLE IF EXISTS attempts;`. Nothing reads it any more.
 
 ## Development
 
@@ -289,6 +295,7 @@ TypeScript 5.6, Svelte 5, Vite 5.4 with `@crxjs/vite-plugin`, `@supabase/postgre
 ```
 supabase/
 ├── schema.sql       Tables, functions and row-level security
+├── queue.sql        The 24-hour queue and the guard on loosening changes
 └── phone.sql        Optional iPhone tables and functions
 src/
 ├── background/      Service worker: blocking rules, time counting, sync every minute

@@ -47,9 +47,41 @@ export const scheduleLabel = (s: Schedule): string =>
   `${timeLabel(s.start)} to ${timeLabel(s.end)}, ${daysLabel(s.days)}`;
 
 // ---------- settings lock ----------
+// The wall-clock time in a time zone, as a local Date that schedActive can read. Null if the
+// zone is unknown.
+function inZone(date: Date, tz: string): Date | null {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: 'numeric'
+    }).formatToParts(date);
+    const n = (t: string) => Number(parts.find((p) => p.type === t)?.value);
+    return new Date(n('year'), n('month') - 1, n('day'), n('hour'), n('minute'));
+  } catch {
+    return null;
+  }
+}
+
+// Locked outside the unlock window. The window is read in the stored time zone, as the database
+// reads it (supabase/queue.sql). Before a zone is stored, this device's clock is used; the database
+// then counts it as locked, and the page queues whatever it refuses.
 export function isSettingsLocked(settings: Settings, date: Date = new Date()): boolean {
-  if (!settings.settings_unlock_schedule) return false; // No schedule = never locked
-  return !schedActive(settings.settings_unlock_schedule, date); // Locked when NOT in unlock window
+  const schedule = settings.settings_unlock_schedule;
+  if (!schedule) return false; // No schedule = never locked
+  const local = settings.time_zone ? inZone(date, settings.time_zone) : date;
+  if (!local || typeof schedule.start !== 'string' || typeof schedule.end !== 'string') return true;
+  return !schedActive(schedule, local);
+}
+
+// The clock the lock is read on: the stored time zone's wall-clock time, or this device's before
+// a zone is stored. For showing the next unlock time.
+export function lockClock(settings: Settings, date: Date = new Date()): Date {
+  return (settings.time_zone && inZone(date, settings.time_zone)) || date;
 }
 
 export function nextUnlockTime(schedule: Schedule, now: Date = new Date()): string {

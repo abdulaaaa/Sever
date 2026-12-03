@@ -6,19 +6,40 @@
     scheduleLabel,
     schedActive,
     isSettingsLocked,
-    nextUnlockTime
+    nextUnlockTime,
+    lockClock
   } from '../../lib/utils/schedule';
   import { videoId } from '../../lib/utils/focus';
-  import { updateSettings, insertBlock, deleteBlock, updateBlock } from '../../lib/services/supa';
+  import {
+    updateSettings,
+    insertBlock,
+    deleteBlock,
+    updateBlock,
+    queueChange,
+    fetchPending,
+    cancelPending,
+    LockedError
+  } from '../../lib/services/supa';
+  import { opsFor, planSave, splitPatch, changeLabel, timeLeft } from '../../lib/utils/queue';
   import { watchSquash } from '../../lib/utils/watch';
   import { openDelay, MAX_OPEN_DELAY } from '../../lib/utils/gate';
   import { windowMinutes, MAX_ACCESS_WINDOW } from '../../lib/utils/window';
-  import type { ExtensionState, Block, Schedule, Settings } from '../../lib/types';
+  import type {
+    ExtensionState,
+    Block,
+    ChangeOp,
+    PendingChange,
+    Schedule,
+    Settings
+  } from '../../lib/types';
 
   let st: ExtensionState | null = $state(null);
   let toastText = $state('');
   let toastVisible = $state(false);
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
+  let pending: PendingChange[] = $state([]);
+  let pendingError = $state('');
+  let queuedLabels: string[] = []; // changes queued by the save in progress
 
   // Form inputs
   let limitValue = $state(80);
@@ -103,12 +124,79 @@
     await chrome.runtime.sendMessage({ type: 'sync' });
   }
 
+  async function loadPending(): Promise<void> {
+    try {
+      pending = await fetchPending();
+      pendingError = '';
+    } catch (e) {
+      const msg = (e as Error).message;
+      // Before queue.sql is run there is no table, so nothing can be pending.
+      if (/pending_changes|PGRST205|does not exist/.test(msg)) {
+        pending = [];
+        pendingError = '';
+      } else {
+        pendingError = msg === 'signed-out' ? 'Sign in to see them.' : msg;
+      }
+    }
+  }
+
+  // Every save goes through here. Changes that loosen Sever while the settings lock is on are
+  // queued for 24 hours (a refusal from the database also queues them); the rest apply now.
+  // `patch` is a settings change, `blockOps` are changes to blocks.
+  async function apply(patch: Partial<Settings> | null, blockOps: ChangeOp[] = []): Promise<void> {
+    const s = st!;
+    const patchOps = patch ? opsFor(patch, s.settings) : [];
+    const plan = planSave([...patchOps, ...blockOps], s.settings, s.blocks, isLocked);
+    const queue = [...plan.queue];
+    const label = (op: ChangeOp) => changeLabel(op, s.blocks);
+    const labels = new Map(plan.now.concat(plan.queue).map((op) => [op, label(op)]));
+
+    if (patch) {
+      const save = splitPatch(patch, plan.queue, s.settings);
+      if (Object.keys(save).length) {
+        try {
+          await saveSettings(save);
+        } catch (e) {
+          // The database says it's locked though this page thought not (its clock or the
+          // schedule disagree). Queue the parts that loosen, and still save the rest.
+          if (!(e instanceof LockedError)) throw e;
+          const mine = plan.now.filter((op) => patchOps.includes(op));
+          const late = planSave(mine, s.settings, s.blocks, true).queue;
+          if (!late.length) throw e;
+          queue.push(...late);
+          const rest = splitPatch(patch, [...plan.queue, ...late], s.settings);
+          if (Object.keys(rest).length) await saveSettings(rest);
+        }
+      }
+    }
+    for (const op of plan.now) {
+      if (patchOps.includes(op)) continue;
+      try {
+        if (op.op === 'blocks_delete') for (const id of op.ids) await deleteBlock(id);
+        else if (op.op === 'block_update') await updateBlock(op.id, op.updates);
+        else if (op.op === 'allow_add')
+          await insertBlock({ person: null, schedule: null, kind: 'allow', target: op.target });
+      } catch (e) {
+        if (!(e instanceof LockedError)) throw e;
+        queue.push(op);
+      }
+    }
+    for (const op of queue) {
+      await queueChange(op, labels.get(op) ?? label(op));
+      queuedLabels.push(labels.get(op) ?? label(op));
+    }
+  }
+
   async function run(action: () => Promise<unknown>, done?: string): Promise<void> {
+    queuedLabels = [];
     try {
       await action();
       await syncNow();
       await render();
-      if (done) toast(done);
+      await loadPending();
+      if (queuedLabels.length)
+        toast(`Queued: ${queuedLabels.join('; ')}. It applies in 24 hours unless you cancel it.`);
+      else if (done) toast(done);
     } catch (e) {
       const err = e as Error;
       toast(err.message === 'signed-out' ? 'Sign in first.' : "Couldn't save: " + err.message);
@@ -121,7 +209,17 @@
 
   function removeBlock(b: Block, label?: string): void {
     if (!confirm(`Remove ${label || b.target}?`)) return;
-    run(() => deleteBlock(b.id), 'Removed.');
+    run(() => apply(null, [{ op: 'blocks_delete', ids: [b.id] }]), 'Removed.');
+  }
+
+  async function handleCancel(id: string): Promise<void> {
+    try {
+      await cancelPending(id);
+      await loadPending();
+      toast('Cancelled.');
+    } catch (e) {
+      toast("Couldn't cancel: " + (e as Error).message);
+    }
   }
 
   function editPersonName(oldName: string): void {
@@ -130,16 +228,21 @@
     const trimmed = newName.trim();
     const blocksToUpdate = st!.blocks.filter((b) => b.person === oldName);
     const { [oldName]: moved, ...terms } = st!.settings.person_terms || {};
-    run(async () => {
-      for (const b of blocksToUpdate) {
-        await updateBlock(b.id, { person: trimmed });
-      }
-      if (moved) await saveSettings({ person_terms: { ...terms, [trimmed]: moved } });
-    }, `Renamed to "${trimmed}".`);
+    run(
+      () =>
+        apply(moved ? { person_terms: { ...terms, [trimmed]: moved } } : null, [
+          ...blocksToUpdate.map((b): ChangeOp => ({
+            op: 'block_update',
+            id: b.id,
+            updates: { person: trimmed }
+          }))
+        ]),
+      `Renamed to "${trimmed}".`
+    );
   }
 
   function saveFocus(patch: Record<string, unknown>, done: string): void {
-    run(() => saveSettings({ focus_config: { ...st!.focusConfig, ...patch } }), done);
+    run(() => apply({ focus_config: { ...st!.focusConfig, ...patch } }), done);
   }
 
   function handleFocusSave(e: Event): void {
@@ -203,7 +306,7 @@
     const all = st!.settings.person_terms || {};
     run(
       () =>
-        saveSettings({
+        apply({
           person_terms: { ...all, [name]: [...new Set([...(all[name] || []), term])] }
         }),
       'Added.'
@@ -214,7 +317,7 @@
     const all = st!.settings.person_terms || {};
     run(
       () =>
-        saveSettings({
+        apply({
           person_terms: { ...all, [name]: (all[name] || []).filter((t) => t !== term) }
         }),
       'Removed.'
@@ -292,7 +395,7 @@
       lockEnd = lockSched.end;
       lockDays = [...lockSched.days];
       isLocked = isSettingsLocked(st.settings);
-      lockNextUnlock = isLocked ? nextUnlockTime(lockSched) : '';
+      lockNextUnlock = isLocked ? nextUnlockTime(lockSched, lockClock(st.settings)) : '';
     } else {
       isLocked = false;
       lockNextUnlock = '';
@@ -308,7 +411,7 @@
       toast('Enter a number of minutes.');
       return;
     }
-    run(() => saveSettings({ daily_limit_minutes: v }), 'Limit saved.');
+    run(() => apply({ daily_limit_minutes: v }), 'Limit saved.');
   }
 
   function handleDelaySubmit(e: Event): void {
@@ -318,7 +421,7 @@
       toast(`Enter 0 to ${MAX_OPEN_DELAY} seconds.`);
       return;
     }
-    run(() => saveSettings({ open_delay_seconds: v }), v ? 'Wait saved.' : 'Wait turned off.');
+    run(() => apply({ open_delay_seconds: v }), v ? 'Wait saved.' : 'Wait turned off.');
   }
 
   function handleWindowSubmit(e: Event): void {
@@ -328,7 +431,7 @@
       toast(`Enter 1 to ${MAX_ACCESS_WINDOW} minutes.`);
       return;
     }
-    run(() => saveSettings({ access_window_minutes: v }), 'Access window saved.');
+    run(() => apply({ access_window_minutes: v }), 'Access window saved.');
   }
 
   function handleRemoveBudgetSite(site: string): void {
@@ -338,7 +441,7 @@
     }
     if (!confirm(`Stop counting ${site} toward the daily limit?`)) return;
     run(
-      () => saveSettings({ budget_sites: st!.settings.budget_sites.filter((s) => s !== site) }),
+      () => apply({ budget_sites: st!.settings.budget_sites.filter((s) => s !== site) }),
       'Removed.'
     );
   }
@@ -354,12 +457,11 @@
       toast('Already counted.');
       return;
     }
-    run(
-      () => saveSettings({ budget_sites: [...st!.settings.budget_sites, t] }),
-      `Added ${t}.`
-    ).then(() => {
-      budgetInput = '';
-    });
+    run(() => apply({ budget_sites: [...st!.settings.budget_sites, t] }), `Added ${t}.`).then(
+      () => {
+        budgetInput = '';
+      }
+    );
   }
 
   function handleAddPerson(e: Event): void {
@@ -440,7 +542,7 @@
       toast('Already allowed.');
       return;
     }
-    run(() => addBlock({ kind: 'allow', target: t }), `Allowed ${t}.`).then(() => {
+    run(() => apply(null, [{ op: 'allow_add', target: t }]), `Allowed ${t}.`).then(() => {
       allowLink = '';
     });
   }
@@ -465,23 +567,24 @@
     ytDays = ytDays.includes(day) ? ytDays.filter((d) => d !== day) : [...ytDays, day];
   }
 
-  // Turning it on (with any hours) is always allowed. Once on, turning it off or changing the
-  // hours waits for the settings lock.
-  function handleYtToggle(): void {
+  // Turning it on is always allowed. Once on, turning it off or changing the hours while locked
+  // is queued for 24 hours.
+  async function handleYtToggle(e: Event): Promise<void> {
+    const box = e.target as HTMLInputElement;
+    await toggleYt();
+    box.checked = ytEnabled; // a queued change leaves it as it was
+  }
+
+  function toggleYt(): Promise<void> {
     if (ytEnabled) {
-      if (isLocked) {
-        toast('Unlock settings to turn this off.');
-        return;
-      }
-      run(() => saveSettings({ yt_minimize_schedule: null }), 'YouTube back to normal.');
-      return;
+      return run(() => apply({ yt_minimize_schedule: null }), 'YouTube back to normal.');
     }
     if (ytDays.length === 0) {
       toast('Pick at least one day.');
-      return;
+      return Promise.resolve();
     }
     const schedule: Schedule = { start: ytStart, end: ytEnd, days: [...ytDays].sort() };
-    run(() => saveSettings({ yt_minimize_schedule: schedule }), 'YouTube will be minimized.');
+    return run(() => apply({ yt_minimize_schedule: schedule }), 'YouTube will be minimized.');
   }
 
   function handleYtScheduleSave(e: Event): void {
@@ -491,13 +594,19 @@
       return;
     }
     const schedule: Schedule = { start: ytStart, end: ytEnd, days: [...ytDays].sort() };
-    run(() => saveSettings({ yt_minimize_schedule: schedule }), 'Schedule saved.');
+    run(() => apply({ yt_minimize_schedule: schedule }), 'Schedule saved.');
   }
 
-  async function handleLockToggle(): Promise<void> {
+  async function handleLockToggle(e: Event): Promise<void> {
+    const box = e.target as HTMLInputElement;
+    await toggleLock();
+    box.checked = lockEnabled; // a queued change leaves it as it was
+  }
+
+  async function toggleLock(): Promise<void> {
     if (lockEnabled) {
       // Turning off
-      run(() => saveSettings({ settings_unlock_schedule: null }), 'Lock disabled.');
+      await run(() => apply({ settings_unlock_schedule: null }), 'Lock disabled.');
     } else {
       // Turning on
       if (lockDays.length === 0) {
@@ -505,7 +614,7 @@
         return;
       }
       const schedule: Schedule = { start: lockStart, end: lockEnd, days: [...lockDays].sort() };
-      run(() => saveSettings({ settings_unlock_schedule: schedule }), 'Lock enabled.');
+      await run(() => apply({ settings_unlock_schedule: schedule }), 'Lock enabled.');
     }
   }
 
@@ -516,11 +625,12 @@
       return;
     }
     const schedule: Schedule = { start: lockStart, end: lockEnd, days: [...lockDays].sort() };
-    run(() => saveSettings({ settings_unlock_schedule: schedule }), 'Schedule saved.');
+    run(() => apply({ settings_unlock_schedule: schedule }), 'Schedule saved.');
   }
 
   onMount(() => {
     render();
+    loadPending();
 
     const handleStorageChange = (changes: Record<string, chrome.storage.StorageChange>) => {
       if (
@@ -565,8 +675,34 @@
       </svg>
       <div>
         <strong>Settings locked</strong><br />
-        <span>Unlocks {lockNextUnlock}</span>
+        <span
+          >Unlocks {lockNextUnlock}. Changes that loosen Sever wait 24 hours and can be cancelled.
+          Changes that tighten it apply now.</span
+        >
       </div>
+    </div>
+  {/if}
+
+  {#if pending.length || pendingError}
+    <div class="card">
+      <h2>Pending changes</h2>
+      {#if pendingError}
+        <p class="muted">
+          Couldn't load pending changes ({pendingError}).
+          <button type="button" class="link" onclick={loadPending}>Retry</button>
+        </p>
+      {/if}
+      <ul class="items">
+        {#each pending as change (change.id)}
+          <li>
+            <span class="t">{change.label}</span>
+            <span class="muted">{timeLeft(change.apply_after)}</span>
+            <button type="button" class="link" onclick={() => handleCancel(change.id)}
+              >Cancel</button
+            >
+          </li>
+        {/each}
+      </ul>
     </div>
   {/if}
 
@@ -592,7 +728,7 @@
   {/if}
 
   <!-- Settings Lock Card - locked when outside unlock window -->
-  <fieldset disabled={isLocked}>
+  <fieldset>
     <div class="card">
       <h2>Settings lock</h2>
       <p class="muted">
@@ -634,7 +770,7 @@
   </fieldset>
 
   <!-- Daily Limit Card - locked when settings locked -->
-  <fieldset disabled={isLocked}>
+  <fieldset>
     <div class="card">
       <h2>Daily social media limit</h2>
       <p class="muted">
@@ -745,20 +881,14 @@
         12 pm runs overnight into the next day.
       </p>
       <div class="lock-toggle">
-        <input
-          type="checkbox"
-          id="yt-enabled"
-          checked={ytEnabled}
-          disabled={ytEnabled && isLocked}
-          onchange={handleYtToggle}
-        />
+        <input type="checkbox" id="yt-enabled" checked={ytEnabled} onchange={handleYtToggle} />
         <label for="yt-enabled">{ytEnabled ? 'On' : 'Turn on'}</label>
         {#if ytEnabled}
           <span class="tag" class:on={ytActive}>{ytActive ? 'active now' : 'off now'}</span>
         {/if}
       </div>
       <form class="lock-sched" onsubmit={handleYtScheduleSave}>
-        <fieldset class="lock-sched" disabled={ytEnabled && isLocked}>
+        <fieldset class="lock-sched">
           <span
             >From <input type="time" bind:value={ytStart} required /> to
             <input type="time" bind:value={ytEnd} required /></span
@@ -795,22 +925,15 @@
         {#each personGroups as group (group.name)}
           <div class="person-h">
             <span>{group.name}</span>
-            <button
-              type="button"
-              class="link"
-              onclick={() => editPersonName(group.name)}
-              disabled={isLocked}>Edit</button
+            <button type="button" class="link" onclick={() => editPersonName(group.name)}
+              >Edit</button
             >
           </div>
           <ul class="items">
             {#each group.blocks as block (block.id)}
               <li>
                 <span class="t">{block.target}</span>
-                <button
-                  type="button"
-                  class="link"
-                  onclick={() => removeBlock(block)}
-                  disabled={isLocked}>Remove</button
+                <button type="button" class="link" onclick={() => removeBlock(block)}>Remove</button
                 >
               </li>
             {/each}
@@ -825,8 +948,7 @@
                   type="button"
                   class="link"
                   title="Remove {term}"
-                  onclick={() => removeTerm(group.name, term)}
-                  disabled={isLocked}>&times;</button
+                  onclick={() => removeTerm(group.name, term)}>&times;</button
                 >
               </span>
             {/each}
@@ -865,12 +987,7 @@
           <li>
             <span class="t">{block.target}</span>
             <span class="tag">{block.kind === 'site' ? 'whole site' : 'page'}</span>
-            <button
-              type="button"
-              class="link"
-              onclick={() => removeBlock(block)}
-              disabled={isLocked}>Remove</button
-            >
+            <button type="button" class="link" onclick={() => removeBlock(block)}>Remove</button>
           </li>
         {:else}
           <li class="empty">Nothing here yet.</li>
@@ -900,11 +1017,8 @@
             <span class="tag" class:on={item.isActive}
               >{item.isActive ? 'active now' : 'off now'}</span
             >
-            <button
-              type="button"
-              class="link"
-              onclick={() => removeBlock(item.block)}
-              disabled={isLocked}>Remove</button
+            <button type="button" class="link" onclick={() => removeBlock(item.block)}
+              >Remove</button
             >
           </li>
         {:else}
@@ -943,7 +1057,7 @@
   </fieldset>
 
   <!-- Always Allowed Card - locked when settings locked -->
-  <fieldset disabled={isLocked}>
+  <fieldset>
     <div class="card">
       <h2>Always allowed</h2>
       <p class="muted">
@@ -1099,9 +1213,6 @@
     border: 0;
     margin: 0;
     padding: 0;
-  }
-  fieldset:disabled {
-    opacity: 0.55;
   }
   .toast {
     position: fixed;

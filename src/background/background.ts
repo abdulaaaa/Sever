@@ -42,8 +42,14 @@ import {
   insertSettings,
   addUsage,
   addSiteUsage,
-  addFocus
+  addFocus,
+  applyPending,
+  updateSettings,
+  fetchPending,
+  queueChange,
+  LockedError
 } from '../lib/services/supa';
+import { changeLabel } from '../lib/utils/queue';
 import type {
   ExtensionState,
   DecisionResult,
@@ -157,11 +163,27 @@ async function flushFocus(): Promise<void> {
   await chrome.storage.local.set({ pendingFocus });
 }
 
+// With the settings lock on, the database makes even the first time zone wait 24 hours, so a
+// zone can't be picked to open the window. Queue it, once.
+async function queueTimeZone(tz: string): Promise<void> {
+  try {
+    const pending = await fetchPending();
+    if (pending.some((p) => p.change.op === 'time_zone')) return;
+    const op = { op: 'time_zone', tz } as const;
+    await queueChange(op, changeLabel(op, []));
+  } catch (e) {
+    console.warn('Sever: time zone not queued:', e);
+  }
+}
+
 async function sync(): Promise<void> {
   try {
     await flushPending();
     await flushSiteUsage().catch((e) => console.warn('Sever: site usage not synced:', e));
     await flushFocus().catch((e) => console.warn('Sever: lock-in history not synced:', e));
+    // Queued changes that are due go in first, so the reads below see them. The function is
+    // missing until queue.sql is run; that, or any other failure, must not stop the sync.
+    await applyPending().catch((e) => console.warn('Sever: pending changes not applied:', e));
     const day = dayKey();
     let [blocks, settingsRows, usageRows, phone, open] = await Promise.all([
       fetchBlocks(),
@@ -186,6 +208,20 @@ async function sync(): Promise<void> {
     }
 
     const s = settingsRows[0];
+    // Tell the database this browser's time zone, once. The column may not exist yet.
+    if (!s.time_zone) {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const userId = (s as { user_id?: string }).user_id;
+      if (tz && userId) {
+        try {
+          await updateSettings(userId, { time_zone: tz });
+          s.time_zone = tz;
+        } catch (e) {
+          if (e instanceof LockedError) await queueTimeZone(tz);
+          else console.warn('Sever: time zone not saved:', e);
+        }
+      }
+    }
     const today = addOpenPhone(day, usageRows[0]?.seconds || 0, phone, open);
     await chrome.storage.local.set({
       cache: {
@@ -198,7 +234,8 @@ async function sync(): Promise<void> {
           focus_config: s.focus_config || {},
           open_delay_seconds: s.open_delay_seconds ?? undefined,
           access_window_minutes: s.access_window_minutes ?? undefined,
-          yt_minimize_schedule: s.yt_minimize_schedule ?? null
+          yt_minimize_schedule: s.yt_minimize_schedule ?? null,
+          time_zone: s.time_zone || null
         },
         usage: { day, seconds: today.server, phone: today.phone }
       },
