@@ -32,4 +32,11 @@ run -f supabase/schema.sql
 run -f supabase/queue.sql
 run -f supabase/queue.sql # must be safe to run twice
 run -f supabase/queue.test.sql
+# With no demo user the seed must fail with a clear message.
+if run -f supabase/demo.sql >"$DIR/demo.out" 2>&1; then
+  echo "FAIL: demo.sql should raise when the demo user is missing"; exit 1
+fi
+grep -q "demo user demo@sever-dashboard.app not found: create it in Authentication > Users first" "$DIR/demo.out" \
+  || { echo "FAIL: unclear error without demo user"; cat "$DIR/demo.out"; exit 1; }
+run -f supabase/demo.test.sql
 echo "sql tests passed"
