@@ -5,6 +5,7 @@
 
 # Build output
 dist/
+dist-web/
 
 # IDE
 .vscode/

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { dayKey } from '../../lib/utils/schedule';
+  import { readLocal } from './local';
   import { FOCUS_KEYS, emptyFocusDay, focusLeft } from '../../lib/utils/focus';
   import { PHONE_LIMIT_PREFIX } from '../../lib/utils/config';
   import {
@@ -31,6 +32,8 @@
   } from '../../lib/types';
 
   const WEEKS = 12; // how far back to load
+  // The web dashboard has no Settings page, so its link only shows inside the extension.
+  const inExtension = typeof chrome !== 'undefined' && !!chrome?.runtime?.id;
   const SLOTS = 7; // sites that get their own colour; the rest fold into "Other sites"
   const PLOT_H = 220;
 
@@ -90,7 +93,7 @@
         return [];
       }),
       fetchOpenPhone().catch((): SiteUsageRow[] => []),
-      chrome.storage.local.get([
+      readLocal([
         'pendingUsage',
         'pendingSiteUsage',
         'pendingFocus',
@@ -276,7 +279,7 @@
   <h1>Usage analytics</h1>
   <p class="lede">
     Time on your daily-limit sites, per site, for the last {WEEKS} weeks.
-    <a href="../options/index.html">Settings</a>
+    {#if inExtension}<a href="../options/index.html">Settings</a>{/if}
   </p>
 
   {#if error}
