@@ -12,7 +12,13 @@ export function webStore(storage: StorageLike): SessionStore {
       const raw = storage.getItem(KEY);
       if (!raw) return null;
       try {
-        return JSON.parse(raw) as Session;
+        const s = JSON.parse(raw) as Partial<Session> | null;
+        const ok =
+          typeof s?.access_token === 'string' &&
+          typeof s.refresh_token === 'string' &&
+          typeof s.expires_at === 'number' &&
+          typeof s.user?.id === 'string';
+        return ok ? (s as Session) : null;
       } catch {
         return null;
       }

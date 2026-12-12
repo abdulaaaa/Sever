@@ -85,4 +85,17 @@ describe('webStore', () => {
     s.setItem('sever-session', '{nope');
     expect(await webStore(s).get()).toBeNull();
   });
+
+  it('treats a stored value without the session fields as no session', async () => {
+    const s = fakeStorage();
+    for (const v of [
+      '{}',
+      'null',
+      '42',
+      '{"access_token":"a","refresh_token":"r","expires_at":1}'
+    ]) {
+      s.setItem('sever-session', v);
+      expect(await webStore(s).get()).toBeNull();
+    }
+  });
 });
