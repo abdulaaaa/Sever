@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { dayKey } from '../../lib/utils/schedule';
+  import { readLocal } from './local';
   import { FOCUS_KEYS, emptyFocusDay, focusLeft } from '../../lib/utils/focus';
   import { PHONE_LIMIT_PREFIX } from '../../lib/utils/config';
   import {
@@ -90,7 +91,7 @@
         return [];
       }),
       fetchOpenPhone().catch((): SiteUsageRow[] => []),
-      chrome.storage.local.get([
+      readLocal([
         'pendingUsage',
         'pendingSiteUsage',
         'pendingFocus',
