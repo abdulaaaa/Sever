@@ -1,105 +1,7 @@
-<script lang="ts">
-  import { onMount } from 'svelte';
-  import { loadState } from '../../lib/utils/state';
-  import { scheduleLabel, timeLabel } from '../../lib/utils/schedule';
-  import { focusLeft } from '../../lib/utils/focus';
-
-  const params = new URLSearchParams(location.search);
-
-  let label = $state('Blocked');
-  let title = $state('This page is blocked');
-  let titleHighlight = $state('');
-  let sub = $state('');
-  let note = $state('Close this tab and carry on.');
-  let showBar = $state(false);
-
-  async function show(): Promise<void> {
-    const st = await loadState();
-
-    if (params.has('focus') && st.focus) {
-      const mins = Math.ceil(focusLeft(st.focus) / 60_000);
-      label = st.focus.phase === 'break' ? 'Break' : 'Locked in';
-      title = st.focus.task;
-      sub =
-        st.focus.phase === 'paused'
-          ? 'Your session is paused. This stays blocked until the session ends.'
-          : `This is blocked for another ${mins} minute${mins === 1 ? '' : 's'}.`;
-      note = st.focus.phase === 'break' ? 'Step away from the screen for a bit.' : 'Back to it.';
-      return;
-    }
-
-    if (params.has('yt')) {
-      const s = st.settings.yt_minimize_schedule;
-      label = 'YouTube minimized';
-      title = 'Feeds and Shorts are closed';
-      sub = 'Search for what you came for. Watching and search still work.';
-      if (s) note = `Back at ${timeLabel(s.end)}.`;
-      return;
-    }
-
-    if (params.has('budget')) {
-      const mins = st.settings.daily_limit_minutes;
-      label = 'Daily limit';
-      title = "Today's social media time is used up";
-      const kept = Math.ceil((st.held - st.phone) / 60);
-      sub =
-        `You've used ${Math.floor((st.web + st.phone) / 60)} of your ${mins} minutes` +
-        (kept > 0 ? `, and ${kept} more are kept for the phone` : '') +
-        '. The time resets at midnight.';
-      showBar = true;
-      note = 'Other websites still work.';
-      return;
-    }
-
-    const block = st.blocks.find((b) => b.id === params.get('id'));
-    if (!block) return;
-    titleHighlight = block.target;
-
-    if (block.schedule) {
-      label = 'Scheduled block';
-      sub = `Blocked ${scheduleLabel(block.schedule)}.`;
-      note = `Available again at ${timeLabel(block.schedule.end)}.`;
-      return;
-    }
-
-    if (!block.person) {
-      label = 'Always blocked';
-      sub = 'This is blocked at all times.';
-      return;
-    }
-
-    label = block.person;
-    sub = 'Their pages are blocked at all times.';
-    if (params.has('w')) {
-      // A search or lookalike profile: don't put their page on screen.
-      titleHighlight = '';
-      title = 'Looking them up is blocked';
-    }
-  }
-
-  onMount(() => {
-    show();
-  });
-</script>
-
 <main class="card">
-  <p class="label">{label}</p>
-  <h1>
-    {#if titleHighlight}
-      <span>{titleHighlight}</span>
-    {:else}
-      {title}
-    {/if}
-  </h1>
-  <p class="sub">{sub}</p>
-
-  {#if showBar}
-    <div class="bar-container">
-      <div class="bar out"><i style="width:100%"></i></div>
-    </div>
-  {/if}
-
-  <p class="note">{note}</p>
+  <p class="label">Blocked</p>
+  <h1>This page is blocked</h1>
+  <p class="note">Close this tab and carry on.</p>
 </main>
 
 <style>
@@ -126,21 +28,9 @@
   h1 {
     font-size: 1.5rem;
     margin: 0 0 0.5rem;
-    word-break: break-word;
-  }
-  h1 span {
-    color: var(--accent);
-  }
-  .sub {
-    color: var(--muted);
-    margin: 0 0 1.4rem;
   }
   .note {
     margin-top: 1.4rem;
     color: var(--muted);
-  }
-  .bar-container {
-    max-width: 320px;
-    margin: 0 auto;
   }
 </style>
