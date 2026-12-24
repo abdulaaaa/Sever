@@ -47,29 +47,31 @@
         left: 16px !important;
         z-index: 2147483647 !important;
 
-        background: rgba(50, 50, 50, 0.9) !important;
+        background: rgba(24, 24, 24, 0.92) !important;
         color: #fff !important;
         padding: 8px 12px !important;
-        border-radius: 20px !important;
+        border-radius: 999px !important;
+        border: 1px solid rgba(255, 255, 255, 0.14) !important;
 
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif !important;
         font-size: 13px !important;
-        font-weight: 500 !important;
+        font-weight: 600 !important;
+        font-variant-numeric: tabular-nums !important;
         line-height: 1 !important;
 
         pointer-events: none !important;
         user-select: none !important;
 
-        box-shadow: 0 2px 8px rgba(0,0,0,0.2) !important;
+        box-shadow: 0 4px 16px rgba(0,0,0,0.24) !important;
         transition: background-color 0.3s ease !important;
       }
 
       #sever-countdown.warning {
-        background: rgba(255, 140, 0, 0.9) !important;
+        background: rgba(168, 84, 0, 0.95) !important;
       }
 
       #sever-countdown.critical {
-        background: rgba(220, 38, 38, 0.9) !important;
+        background: rgba(190, 32, 32, 0.95) !important;
       }
     `;
     document.documentElement.appendChild(style);

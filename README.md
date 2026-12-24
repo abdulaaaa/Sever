@@ -105,7 +105,7 @@ In Settings, add your people, blocks and allow rules, and check the daily limit 
 
 ### Blocking rules
 
-All rules live on the Settings page (popup → **Settings**).
+All rules live on the Settings page (popup → **Settings**, the sliders icon).
 
 | Rule | What it does | Example |
 |---|---|---|
@@ -180,7 +180,7 @@ Lock-in settings and history sync like everything else. A running session belong
 
 ### Analytics
 
-Click **Analytics** in the popup to see time per daily-limit site per day, and each week (Sunday to Saturday) as an average per day or a total.
+Click **Analytics** (the chart icon in the popup, or the sidebar in Settings) to see time per daily-limit site per day, and each week (Sunday to Saturday) as an average per day or a total.
 
 - **Weekly table**: switch between **Average per day** and **Total**. The current week covers the days so far. The **This week** and **Last week** tiles show the average with the week's total underneath.
 - **Phone columns**: Instagram (phone) and LinkedIn (phone) count as limit time and rank like any other limit site.
@@ -308,6 +308,7 @@ src/
 ├── lib/
 │   ├── services/    Supabase access and session refresh
 │   ├── types/       Shared TypeScript types
+│   ├── ui/          Sidebar, dialog, icons and progress ring shared by the pages
 │   └── utils/
 │       ├── match.ts      URL normalisation and matching
 │       ├── schedule.ts   Schedules, the settings lock, day keys

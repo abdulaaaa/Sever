@@ -22,18 +22,19 @@ const CSS = `
   .wrap {
     position: fixed; inset: 0; z-index: 2147483647;
     display: flex; align-items: center; justify-content: center;
-    background: #faf9f6; color: #1f1f1d;
+    background: radial-gradient(circle at 50% 42%, #fbe9e2, transparent 460px) #f6f6f4; color: #1b1b1a;
     font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
   }
-  @media (prefers-color-scheme: dark) { .wrap { background: #1b1b1a; color: #ecebe6; } }
-  .card { text-align: center; max-width: 360px; padding: 24px; }
-  h1 { font-size: 22px; font-weight: 600; margin: 0 0 8px; }
-  p { margin: 0 0 20px; opacity: .7; }
-  .clock { font-size: 48px; font-weight: 600; font-variant-numeric: tabular-nums; margin: 4px 0 12px; }
+  @media (prefers-color-scheme: dark) { .wrap { background: radial-gradient(circle at 50% 42%, #3a2419, transparent 460px) #0f0f0f; color: #f5f5f4; } }
+  .card { text-align: center; max-width: 400px; padding: 24px; }
+  h1 { font-size: 26px; font-weight: 600; letter-spacing: -.02em; margin: 0 0 8px; }
+  p { margin: 0 0 24px; opacity: .7; }
+  .clock { font-size: 88px; line-height: 1.1; font-weight: 600; letter-spacing: -.04em; font-variant-numeric: tabular-nums; margin: 8px 0 16px; }
   button {
-    font: inherit; font-weight: 600; padding: 10px 28px; border-radius: 999px;
+    font: inherit; font-weight: 600; padding: 12px 36px; border-radius: 14px;
     border: 0; background: #b4441f; color: #fff; cursor: pointer;
   }
+  button:hover { background: #9c3a19; }
   button:focus-visible { outline: 3px solid #e8a487; outline-offset: 2px; }
 `;
 
@@ -43,13 +44,13 @@ const BAR_CSS = `
     position: fixed; top: 12px; left: 50%; transform: translateX(-50%);
     z-index: 2147483647; pointer-events: none;
     padding: 8px 16px; border-radius: 999px; white-space: nowrap;
-    background: #faf9f6; color: #1f1f1d; border: 1px solid #b4441f;
+    background: #ffffff; color: #1b1b1a; border: 1px solid #b4441f;
     box-shadow: 0 2px 12px rgba(0, 0, 0, .18);
     font: 600 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
     opacity: 1; transition: opacity 1s ease;
   }
   .bar.out { opacity: 0; }
-  @media (prefers-color-scheme: dark) { .bar { background: #1b1b1a; color: #ecebe6; } }
+  @media (prefers-color-scheme: dark) { .bar { background: #1c1c1c; color: #f5f5f4; } }
 `;
 
 const send = (type: string): Promise<GateReply | null> =>

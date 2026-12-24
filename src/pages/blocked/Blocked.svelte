@@ -1,7 +1,11 @@
-<main class="card">
-  <p class="label">Blocked</p>
+<script lang="ts">
+  import Icon from '../../lib/ui/Icon.svelte';
+</script>
+
+<main>
+  <span class="mark"><Icon name="ban" size={28} /></span>
   <h1>This page is blocked</h1>
-  <p class="note">Close this tab and carry on.</p>
+  <p>Close this tab and carry on.</p>
 </main>
 
 <style>
@@ -9,28 +13,30 @@
     min-height: 100vh;
     display: grid;
     place-items: center;
-    padding: 16px;
+    padding: 24px;
+    background: radial-gradient(circle at 50% 38%, var(--accent-soft), transparent 420px) var(--bg);
   }
   main {
-    max-width: 540px;
-    width: 100%;
-    margin: 0;
-    padding: 32px 28px;
     text-align: center;
   }
-  .label {
-    font-size: 0.78rem;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--muted);
-    margin: 0 0 0.6rem;
+  .mark {
+    display: inline-grid;
+    place-items: center;
+    width: 64px;
+    height: 64px;
+    border-radius: 20px;
+    background: var(--accent);
+    color: var(--on-accent);
   }
   h1 {
-    font-size: 1.5rem;
-    margin: 0 0 0.5rem;
+    margin: 24px 0 8px;
+    font-size: 30px;
+    font-weight: 600;
+    letter-spacing: -0.03em;
   }
-  .note {
-    margin-top: 1.4rem;
+  p {
+    margin: 0;
+    font-size: 16px;
     color: var(--muted);
   }
 </style>
