@@ -1,7 +1,6 @@
 // Supabase access: PostgREST for data, plain fetch for refreshing the session.
 import { PostgrestClient } from '@supabase/postgrest-js';
 import { refreshRejected } from './session';
-import { sessionStore } from './store';
 import { SUPABASE_URL, SUPABASE_KEY, PHONE_LIMITS, PHONE_LIMIT_PREFIX } from '../utils/config';
 import type {
   Session,
@@ -32,7 +31,8 @@ function dbError(error: { message: string }): Error {
 
 // Session management (still use chrome.storage for persistence)
 async function getSession(): Promise<Session | null> {
-  return sessionStore().get();
+  const { session } = (await chrome.storage.local.get('session')) as { session?: Session };
+  return session || null;
 }
 
 // A client for one operation. Every request carries the user's token, so none can go out as the
@@ -69,7 +69,7 @@ async function refreshSession(session: Session): Promise<Session> {
       expires_at: Math.floor(Date.now() / 1000) + (data.expires_in || 3600),
       user: { id: data.user.id, email: data.user.email || '' }
     };
-    await sessionStore().set(newSession);
+    await chrome.storage.local.set({ session: newSession });
     return newSession;
   }
   if (!refreshRejected(res.status)) throw new Error('Could not refresh the session');
@@ -77,7 +77,7 @@ async function refreshSession(session: Session): Promise<Session> {
   // Another page or the background worker may have refreshed first and saved a newer session.
   const latest = await getSession();
   if (latest && latest.refresh_token !== session.refresh_token) return latest;
-  await sessionStore().remove();
+  await chrome.storage.local.remove('session');
   throw new Error('Session expired');
 }
 

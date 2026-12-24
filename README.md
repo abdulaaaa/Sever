@@ -16,7 +16,6 @@ A personal Chrome extension that blocks distracting websites, caps daily social 
 - [Setup](#setup)
 - [How it works](#how-it-works)
 - [iPhone setup (optional)](#iphone-setup-optional)
-- [Web dashboard (optional)](#web-dashboard-optional)
 - [Upgrading an existing install](#upgrading-an-existing-install)
 - [Development](#development)
 - [Troubleshooting](#troubleshooting)
@@ -260,22 +259,6 @@ The app's row should show about 60 seconds. If nothing arrives, run the automati
 ### Security
 
 The URL and anon key are the same values the extension uses, and on their own they can't do anything here. The secret is what lets the phone add time, and only for these two apps. Someone holding it could use up website time through Instagram or LinkedIn (at most 2 hours per session), but couldn't read anything or remove time. To stop a phone from adding time, delete its row from `phone_tokens`.
-
-## Web dashboard (optional)
-
-A read-only copy of the Analytics page that runs as a normal website on Firebase Hosting. It's meant for showing Sever to someone with a demo account, not for your own data.
-
-1. In Supabase, go to **Authentication → Users → Add user** and create `demo@sever-dashboard.app` with **Auto Confirm** on. To use another email, change it in `sever_demo_email()` at the top of `supabase/demo.sql`.
-2. Under **Authentication → Sign In / Providers**, turn off **Allow new users to sign up**.
-3. Run `supabase/demo.sql` in the SQL Editor. It makes the demo user read-only and fills 12 weeks of fake usage. Run it again any time to reset the demo data.
-4. Build and deploy:
-
-```bash
-npm run build:web                    # builds dist-web/ using the same .env
-firebase deploy --only hosting       # project set in .firebaserc
-```
-
-The page signs in with email and password and keeps the session in `sessionStorage`, so it ends when the tab closes. The Supabase URL and anon key end up in the public bundle, just like in the extension; row-level security keeps each account to its own rows.
 
 ## Upgrading an existing install
 
