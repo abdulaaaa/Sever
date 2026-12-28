@@ -173,6 +173,7 @@ export interface DecisionResult {
   budget?: boolean;
   watch?: boolean; // a search or lookalike profile for a blocked person
   focus?: boolean; // blocked for the length of a lock-in session
+  strict?: boolean; // on the built-in blocklist
   yt?: boolean; // a YouTube feed or Shorts page while YouTube is minimized
 }
 

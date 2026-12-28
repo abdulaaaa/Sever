@@ -1009,7 +1009,10 @@
       {/if}
     </form>
   {:else if section === 'always'}
-    {@render head('Always blocked', 'Pages and whole sites that never open.')}
+    {@render head(
+      'Always blocked',
+      'Pages and whole sites that never open. Sever also blocks web proxies, archived copies, X and Reddit mirrors and their direct media links, and forces SafeSearch.'
+    )}
     <form class="panel pad add" onsubmit={handleAddAlways}>
       <input
         type="text"

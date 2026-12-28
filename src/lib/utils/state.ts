@@ -4,6 +4,7 @@ import { PHONE_LIMITS, PHONE_LIMIT_PREFIX, ALWAYS_ALLOWED } from './config';
 import { normHost, normalize, matches } from './match';
 import { schedActive, dayKey } from './schedule';
 import { watchUrl } from './people';
+import { isStrict } from './strict';
 import { cleanWindows, windowActive, windowHold } from './window';
 import { FOCUS_YT_RE, isYouTube, focusSites, ytMinimized } from './focus';
 import type {
@@ -172,7 +173,8 @@ export function isAllowed(url: string, blocks: Block[]): boolean {
 }
 
 // What should happen to this address right now?
-// Returns null (allowed), { id } for a block, { focus: true }, { yt: true } or { budget: true }.
+// Returns null (allowed), { id } for a block, { focus: true }, { yt: true }, { budget: true }
+// or { strict: true } for the built-in blocklist.
 export function decide(
   url: string,
   st: ExtensionState,
@@ -190,6 +192,7 @@ export function decide(
   }
   const hit = watchUrl(url, st);
   if (hit) return { id: hit.id, watch: true };
+  if (isStrict(url)) return { strict: true };
   if (st.focus) {
     const yt = isYouTube(url);
     if (focusSites(st).some((d) => matches(url, d)) || (yt && FOCUS_YT_RE.test(normalize(url))))
