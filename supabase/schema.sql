@@ -62,6 +62,7 @@ RETURNS INTEGER AS $$
 DECLARE
   new_total INTEGER;
 BEGIN
+  p_seconds := greatest(p_seconds, 0); -- only ever adds: negative time would lift the limit
   INSERT INTO usage (user_id, day, seconds)
   VALUES (auth.uid(), p_day, p_seconds)
   ON CONFLICT (user_id, day)
@@ -79,6 +80,7 @@ $$ LANGUAGE plpgsql SECURITY DEFINER;
 CREATE OR REPLACE FUNCTION add_site_usage(p_day DATE, p_site TEXT, p_seconds INTEGER)
 RETURNS VOID AS $$
 BEGIN
+  p_seconds := greatest(p_seconds, 0); -- only ever adds
   INSERT INTO site_usage (user_id, day, site, seconds)
   VALUES (auth.uid(), p_day, p_site, p_seconds)
   ON CONFLICT (user_id, day, site)
@@ -93,6 +95,10 @@ CREATE OR REPLACE FUNCTION add_focus(
 )
 RETURNS VOID AS $$
 BEGIN
+  -- Only ever adds: a negative value counts as zero.
+  p_seconds := greatest(p_seconds, 0); p_sessions := greatest(p_sessions, 0);
+  p_video := greatest(p_video, 0); p_done := greatest(p_done, 0); p_partly := greatest(p_partly, 0);
+  p_pulled := greatest(p_pulled, 0); p_early := greatest(p_early, 0);
   INSERT INTO public.focus_days AS f (user_id, day, seconds, sessions, video, done, partly, pulled, early)
   VALUES (auth.uid(), p_day, p_seconds, p_sessions, p_video, p_done, p_partly, p_pulled, p_early)
   ON CONFLICT (user_id, day)
