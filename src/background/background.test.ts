@@ -617,6 +617,17 @@ describe('minimize YouTube', () => {
     expect(hit('https://www.linkedin.com/feed/')).toBe(false);
   });
 
+  it('sets the built-in blocklist and SafeSearch rules below allow rules', async () => {
+    const rules = await rulesAt(15);
+    const strict = rules.filter((r) => r.action.redirect?.extensionPath?.endsWith('?strict=1'));
+    expect(strict).toHaveLength(2);
+    expect(strict.some((r) => r.condition.requestDomains?.includes('twimg.com'))).toBe(true);
+    const safe = rules.filter((r) => r.action.redirect?.transform?.queryTransform);
+    expect(safe.length).toBeGreaterThan(0);
+    for (const r of [...strict, ...safe]) expect(r.priority).toBeLessThan(100);
+    for (const r of safe) expect(r.priority).toBeLessThan(10);
+  });
+
   it('leaves YouTube alone outside it', async () => {
     expect(ytRule(await rulesAt(15))).toBeUndefined();
     expect(c.chrome.storage.local.data.ytMinimize).toBe(false);

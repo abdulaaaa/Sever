@@ -1,3 +1,4 @@
+import { STRICT_SITES, MIRROR_RE, SAFE_SEARCH } from '../lib/utils/strict';
 import { DEFAULT_BLOCKS, DEFAULT_SETTINGS } from '../lib/utils/defaults';
 import {
   loadState,
@@ -358,6 +359,31 @@ async function applyRules(st: ExtensionState): Promise<void> {
     });
   }
 
+  // The built-in blocklist. Your own blocks and allow rules come first.
+  for (const c of [{ requestDomains: STRICT_SITES }, { regexFilter: MIRROR_RE }]) {
+    rules.push({
+      id: id++,
+      priority: 8,
+      action: redirect('strict=1'),
+      condition: { ...c, resourceTypes: ['main_frame' as ResourceType] }
+    });
+  }
+
+  // Strict SafeSearch. Chrome skips a redirect that wouldn't change the address, so no loop.
+  for (const s of SAFE_SEARCH) {
+    rules.push({
+      id: id++,
+      priority: 5,
+      action: {
+        type: chrome.declarativeNetRequest.RuleActionType.REDIRECT,
+        redirect: {
+          transform: { queryTransform: { addOrReplaceParams: [{ key: s.key, value: s.value }] } }
+        }
+      },
+      condition: { regexFilter: s.regex, resourceTypes: ['main_frame' as ResourceType] }
+    });
+  }
+
   const key = JSON.stringify(rules);
   const { rulesKey } = (await chrome.storage.session.get('rulesKey')) as { rulesKey?: string };
   if (key === rulesKey) return;
@@ -373,7 +399,15 @@ async function applyRules(st: ExtensionState): Promise<void> {
 const blockedUrl = (d: DecisionResult): string =>
   chrome.runtime.getURL(
     'src/pages/blocked/index.html?' +
-      (d.focus ? 'focus=1' : d.yt ? 'yt=1' : d.budget ? 'budget=1' : `id=${d.id}`) +
+      (d.focus
+        ? 'focus=1'
+        : d.yt
+          ? 'yt=1'
+          : d.strict
+            ? 'strict=1'
+            : d.budget
+              ? 'budget=1'
+              : `id=${d.id}`) +
       (d.watch ? '&w=1' : '')
   );
 

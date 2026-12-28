@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import Shell from '../../lib/ui/Shell.svelte';
   import { dayKey } from '../../lib/utils/schedule';
   import { FOCUS_KEYS, emptyFocusDay, focusLeft } from '../../lib/utils/focus';
   import { PHONE_LIMIT_PREFIX } from '../../lib/utils/config';
@@ -236,7 +237,7 @@
 
 {#snippet table(first: string, rows: Row[])}
   <div class="scroll">
-    <table class="table">
+    <table>
       <thead>
         <tr>
           <th>{first}</th>
@@ -272,71 +273,69 @@
   {/if}
 {/snippet}
 
-<div class="wrap">
-  <h1>Usage analytics</h1>
-  <p class="lede">
-    Time on your daily-limit sites, per site, for the last {WEEKS} weeks.
-    <a href="../options/index.html">Settings</a>
-  </p>
+<Shell current="analytics">
+  <header class="page-head">
+    <h1>Analytics</h1>
+    <p>Time on your daily-limit sites over the last {WEEKS} weeks.</p>
+  </header>
 
   {#if error}
-    <div class="card notice">
-      Couldn't reach the database ({error}). Showing only time that hasn't synced yet.
+    <div class="notice">
+      <span>Couldn't reach the database ({error}). Showing only time that hasn't synced yet.</span>
     </div>
   {:else if siteError}
-    <div class="card notice">
-      Per-site data isn't available yet: the <code>site_usage</code> table is missing. Run the "Per-site
-      usage" SQL from the README in Supabase. Until then only daily totals are shown.
+    <div class="notice">
+      <span
+        >Per-site data isn't available yet: the <code>site_usage</code> table is missing. Run the "Per-site
+        usage" SQL from the README in Supabase. Until then only daily totals are shown.</span
+      >
     </div>
   {/if}
 
   {#if loading}
     <p class="muted">Loading…</p>
   {:else if firstLimit < 0}
-    <div class="card">
+    <div class="panel">
       No time recorded yet. Per-site tracking starts from the day this page was added.
     </div>
   {:else}
     <div class="tiles">
       <div class="tile">
-        <span class="muted small">Today</span>
+        <span class="muted">Today</span>
         <b>{fmt(days[days.length - 1].total)}</b>
       </div>
       {#if thisWeek}
         <div class="tile">
-          <span class="muted small">This week, average per day</span>
+          <span class="muted">This week, daily average</span>
           <b>{fmt(thisWeek.total)}</b>
           {@render weekSum(thisWeekSum)}
         </div>
       {/if}
       {#if lastWeek}
         <div class="tile">
-          <span class="muted small">Last week, average per day</span>
+          <span class="muted">Last week, daily average</span>
           <b>{fmt(lastWeek.total)}</b>
           {@render weekSum(lastWeekSum)}
         </div>
       {/if}
     </div>
 
-    <div class="card">
+    <div class="panel">
       <div class="head">
         <div>
           <h2>Time per day</h2>
           <p class="muted">Each bar is one day, split by site.</p>
         </div>
-        <div class="controls">
-          <div class="ranges">
-            {#each [2, 4, 12] as w (w)}
-              <button
-                class:on={range === w}
-                aria-pressed={range === w}
-                onclick={() => {
-                  range = w;
-                  hover = null;
-                }}>{w} weeks</button
-              >
-            {/each}
-          </div>
+        <div class="seg">
+          {#each [2, 4, 12] as w (w)}
+            <button
+              aria-pressed={range === w}
+              onclick={() => {
+                range = w;
+                hover = null;
+              }}>{w} weeks</button
+            >
+          {/each}
         </div>
       </div>
 
@@ -411,19 +410,14 @@
       </div>
     </div>
 
-    <div class="card">
+    <div class="panel">
       <div class="head">
         <h2>Weekly</h2>
-        <div class="ranges">
-          <button
-            class:on={weekly === 'average'}
-            aria-pressed={weekly === 'average'}
-            onclick={() => (weekly = 'average')}>Average per day</button
+        <div class="seg">
+          <button aria-pressed={weekly === 'average'} onclick={() => (weekly = 'average')}
+            >Average per day</button
           >
-          <button
-            class:on={weekly === 'total'}
-            aria-pressed={weekly === 'total'}
-            onclick={() => (weekly = 'total')}>Total</button
+          <button aria-pressed={weekly === 'total'} onclick={() => (weekly = 'total')}>Total</button
           >
         </div>
       </div>
@@ -435,7 +429,7 @@
       {@render table('Week', weekRows)}
     </div>
 
-    <div class="card">
+    <div class="panel">
       <details>
         <summary>Daily breakdown, last {range} weeks</summary>
         {@render table('Day', dayRows)}
@@ -444,7 +438,7 @@
   {/if}
 
   {#if focusDays.length}
-    <div class="card">
+    <div class="panel">
       <h2>Lock-in sessions</h2>
       <p class="muted">
         Time spent locked in. YouTube watched during a session is listed here and not counted above.{focusRunning
@@ -458,7 +452,7 @@
         </p>
       {/if}
       <div class="scroll">
-        <table class="table">
+        <table>
           <thead>
             <tr>
               <th>Day</th>
@@ -483,10 +477,57 @@
       </div>
     </div>
   {/if}
-</div>
+</Shell>
 
 <style>
-  .wrap {
+  .panel {
+    padding: 18px 20px;
+  }
+  .panel h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .panel p {
+    margin: 4px 0 14px;
+    font-size: 13px;
+  }
+  .scroll {
+    overflow-x: auto;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  th,
+  td {
+    padding: 10px 14px 10px 0;
+    border-bottom: 1px solid var(--line);
+    text-align: left;
+    white-space: nowrap;
+  }
+  th {
+    font-weight: 500;
+    color: var(--muted);
+  }
+  tbody tr:last-child td {
+    border-bottom: 0;
+  }
+  tbody tr:hover td {
+    background: var(--soft);
+  }
+  .num {
+    text-align: right;
+  }
+  th:last-child,
+  td:last-child {
+    padding-right: 0;
+  }
+  td.total {
+    font-weight: 600;
+  }
+  :global(:root) {
     --s1: #2a78d6;
     --s2: #eb6834;
     --s3: #1baf7a;
@@ -498,7 +539,7 @@
     --s-unsplit: #c9c9c3;
   }
   @media (prefers-color-scheme: dark) {
-    .wrap {
+    :global(:root) {
       --s1: #3987e5;
       --s2: #d95926;
       --s3: #199e70;
@@ -523,19 +564,6 @@
   .sum {
     display: block;
     margin-top: 4px;
-  }
-  .controls {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px 14px;
-  }
-  .ranges {
-    display: flex;
-    gap: 6px;
-  }
-  .ranges button.on {
-    background: var(--soft);
-    border-color: var(--muted);
   }
   .legend {
     display: flex;
@@ -595,6 +623,7 @@
     border: 0;
     border-radius: 0;
     background: none;
+    min-height: 0;
     cursor: default;
   }
   .col:hover,
@@ -608,7 +637,7 @@
     max-width: 24px;
   }
   .col i:last-child {
-    border-radius: 3px 3px 0 0;
+    border-radius: 5px 5px 0 0;
   }
   .xaxis {
     display: flex;
@@ -630,8 +659,8 @@
     padding: 8px 10px;
     background: var(--card);
     border: 1px solid var(--line);
-    border-radius: 8px;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+    border-radius: 11px;
+    box-shadow: var(--shadow);
     font-size: 12px;
     pointer-events: none;
     transform: translateX(-50%);

@@ -55,7 +55,9 @@ function drawPill(): void {
       'white-space:nowrap',
       'overflow:hidden',
       'text-overflow:ellipsis',
-      'box-shadow:0 2px 10px rgba(0,0,0,.25)'
+      'font-variant-numeric:tabular-nums',
+      'border:1px solid rgba(255,255,255,.14)',
+      'box-shadow:0 4px 16px rgba(0,0,0,.24)'
     ].join(';');
     host.attachShadow({ mode: 'closed' }).appendChild(pill);
     document.documentElement.appendChild(host);
